@@ -15,7 +15,7 @@ from django.test import TransactionTestCase, override_settings
 import torch
 
 from algorithms.artifacts import register_weights
-from algorithms.inference import run_analysis
+from algorithms.inference import AnalysisExecutionError, run_analysis
 from algorithms.models import (
     Algorithm, AnalysisRun, ModelVersion, SectionModelConfig, SectionModelInput, TestSection, WindowResult,
 )
@@ -153,9 +153,12 @@ class AnalysisRunTests(TransactionTestCase):
             return self.predict(data, reconstruction_repeats=reconstruction_repeats)
 
         self.runtime.predict = fail_second_batch
-        with self.assertRaisesMessage(RuntimeError, "Test inference failure"):
+        with self.assertRaises(AnalysisExecutionError) as caught:
             self.execute()
         analysis = AnalysisRun.objects.get()
+        self.assertEqual(caught.exception.analysis_run_id, analysis.pk)
+        self.assertIsInstance(caught.exception.__cause__, RuntimeError)
+        self.assertEqual(str(caught.exception.__cause__), "Test inference failure")
         self.assertEqual(analysis.status, AnalysisRun.Status.FAILED)
         self.assertEqual(analysis.error_message, "Test inference failure")
         self.assertIsNotNone(analysis.finished_at)
@@ -169,8 +172,9 @@ class AnalysisRunTests(TransactionTestCase):
             raise IntegrityError("Test persistence failure")
 
         with patch("algorithms.inference.WindowResult.objects.bulk_create", side_effect=insert_then_fail):
-            with self.assertRaisesMessage(IntegrityError, "Test persistence failure"):
+            with self.assertRaises(AnalysisExecutionError) as caught:
                 self.execute()
+        self.assertIsInstance(caught.exception.__cause__, IntegrityError)
         analysis = AnalysisRun.objects.get()
         self.assertEqual(analysis.status, AnalysisRun.Status.FAILED)
         self.assertEqual(WindowResult.objects.count(), 0)
@@ -184,8 +188,9 @@ class AnalysisRunTests(TransactionTestCase):
             return save(instance, *args, **options)
 
         with patch.object(AnalysisRun, "save", autospec=True, side_effect=fail_success):
-            with self.assertRaisesMessage(DatabaseError, "Test completion failure"):
+            with self.assertRaises(AnalysisExecutionError) as caught:
                 self.execute()
+        self.assertIsInstance(caught.exception.__cause__, DatabaseError)
         self.assertEqual(AnalysisRun.objects.get().status, AnalysisRun.Status.FAILED)
         self.assertEqual(WindowResult.objects.count(), 0)
 
@@ -203,17 +208,21 @@ class AnalysisRunTests(TransactionTestCase):
         self.runtime.predict = fail_inference
         with patch.object(AnalysisRun, "save", autospec=True, side_effect=fail_recording):
             with self.assertLogs("algorithms.inference", level="ERROR"):
-                with self.assertRaisesMessage(RuntimeError, "Original model failure"):
+                with self.assertRaises(AnalysisExecutionError) as caught:
                     self.execute()
+        self.assertIsInstance(caught.exception.__cause__, RuntimeError)
+        self.assertEqual(str(caught.exception.__cause__), "Original model failure")
         self.assertEqual(AnalysisRun.objects.get().status, AnalysisRun.Status.RUNNING)
         self.assertEqual(WindowResult.objects.count(), 0)
 
     def test_missing_measured_data_is_recorded_as_failure_without_loading(self):
         SignalTrace.objects.all().delete()
         with patch("algorithms.inference.load_model") as load:
-            with self.assertRaisesMessage(ValidationError, "Missing measured signal"):
+            with self.assertRaises(AnalysisExecutionError) as caught:
                 run_analysis(self.test_run.pk, self.config.pk)
             load.assert_not_called()
+        self.assertIsInstance(caught.exception.__cause__, ValidationError)
+        self.assertIn("Missing measured signal", str(caught.exception.__cause__))
         self.assertEqual(AnalysisRun.objects.get().status, AnalysisRun.Status.FAILED)
 
     def test_invalid_configuration_and_missing_ids_create_no_attempt(self):

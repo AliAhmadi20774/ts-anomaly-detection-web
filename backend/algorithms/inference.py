@@ -22,6 +22,14 @@ from devices.models import SignalTrace, TestRun
 logger = logging.getLogger(__name__)
 
 
+class AnalysisExecutionError(Exception):
+    """Identify a persisted failed attempt while preserving its original cause."""
+
+    def __init__(self, analysis_run_id: UUID):
+        self.analysis_run_id = analysis_run_id
+        super().__init__("Analysis execution failed.")
+
+
 @dataclass(frozen=True, slots=True)
 class WindowScore:
     """One window's MSE, decision and half-open original-sample bounds."""
@@ -209,8 +217,9 @@ def run_analysis(test_run_id, config_id) -> AnalysisRun:
 
     Call under autocommit, outside request/caller-owned transactions. The running
     record commits before model execution. Successful windows and the succeeded
-    state commit together; a failed attempt keeps no windows and re-raises its
-    original exception. Invalid IDs/configuration create no attempt.
+    state commit together; a failed attempt keeps no windows and raises
+    AnalysisExecutionError with its ID and the original exception as __cause__.
+    Invalid IDs/configuration create no attempt and keep their validation errors.
 
     Repeated calls create independent history. A process killed before completion
     can leave a running record; worker recovery is outside this synchronous step.
@@ -248,5 +257,5 @@ def run_analysis(test_run_id, config_id) -> AnalysisRun:
         except DatabaseError:
             # A database outage must not hide the original execution failure.
             logger.exception("Could not record failure for analysis %s.", analysis.pk)
-        raise
+        raise AnalysisExecutionError(analysis.pk) from error
     return analysis

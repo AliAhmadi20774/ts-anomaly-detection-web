@@ -6,6 +6,11 @@ const backendOptions = {
 };
 
 const backendProxy = {
+  '/backend/api/analysis-runs/': {
+    ...backendOptions,
+    // Synchronous inference finishes before the response is returned.
+    proxyTimeout: 120_000,
+  },
   '/backend/api/dat/import/': {
     ...backendOptions,
     // A batch stores all signal samples before returning its result.

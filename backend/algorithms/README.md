@@ -282,8 +282,10 @@ Call under autocommit, outside any caller-owned transaction. Configuration is
 read once and shared by the saved snapshot and execution. The running record
 commits before preprocessing/model loading; inference holds no transaction.
 Successful windows and the final status are committed atomically. Inference or
-storage errors roll back all windows, record a failed attempt and re-raise the
-exception. Invalid IDs or configuration fail before creating an attempt.
+storage errors roll back all windows and record a failed attempt. They raise
+`AnalysisExecutionError`, whose `analysis_run_id` identifies the attempt and
+whose `__cause__` preserves the original exception. Invalid IDs or configuration
+fail before creating an attempt and keep their ordinary validation errors.
 
 Every invocation creates independent history, including repeated analysis of
 the same test/configuration. Referenced tests, configurations and model versions
@@ -292,9 +294,50 @@ Database constraints reject invalid bounds, non-finite scores/rates/thresholds,
 duplicate windows and inconsistent status/timestamp combinations.
 
 This step is synchronous. A killed process or database outage can leave a running
-record; background workers, interruption recovery and an HTTP/UI entry are later
+record; background workers, interruption recovery and a UI entry are later
 steps. Metadata snapshots preserve interpretation of existing results, without
 promising identical stochastic reconstructions on a later run.
+
+## Analysis API
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /api/analysis-runs/` | Execute one configured analysis and store its results. |
+| `GET /api/analysis-runs/` | List history, filtered by `test_run`, `config` or execution `status`. |
+| `GET /api/analysis-runs/{id}/` | Read an attempt, counts and historical settings. |
+| `GET /api/analysis-runs/{id}/windows/` | Read ordered window results; optional `status=normal` or `status=anomaly`. |
+
+POST accepts only the two existing record IDs:
+
+```json
+{"test_run": "<test-run-uuid>", "config": "<section-model-config-uuid>"}
+```
+
+The response waits for execution to complete and returns `201`, an analysis
+summary and a `Location` header pointing to its detail URL. It does not launch a
+background job or return `202`. Threshold/model/preprocessing overrides and
+client-supplied history fields are rejected. History cannot be edited/deleted
+through this API. Repeated POSTs create independent attempts.
+
+Lists and windows use `count`, `next`, `previous` and `results`. Default page size
+is 50; `page_size` is capped at 100. Summary fields include `window_count` and
+`anomaly_count`; full windows are fetched separately. Times use the saved source
+rate. Public settings omit private weights metadata; internal exception details
+remain in the database/server logs.
+
+All routes use the existing session authentication. POST requires a CSRF token,
+`algorithms.add_analysisrun`, `algorithms.view_analysisrun`,
+`devices.view_testrun` and `algorithms.view_sectionmodelconfig`. Reads require
+`algorithms.view_analysisrun`; window reads additionally require
+`algorithms.view_windowresult`. Records follow the application's existing
+global model permissions rather than per-user ownership.
+
+Invalid requests/configuration return `400` before execution. Data validation
+failures during execution return `400` with `analysis_id`; unexpected execution
+failures return `500` with the same ID for history lookup. A database outage
+before starting returns `503`. Error responses do not expose raw exception text
+or storage paths. The frontend development proxy allows 120 seconds for these
+synchronous requests; long-running server workloads will need background workers.
 
 The inference service and its tests are permanent application code.
 `check_model_weights` is a temporary independent loading diagnostic;
