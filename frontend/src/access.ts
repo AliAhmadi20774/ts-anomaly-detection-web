@@ -9,6 +9,7 @@ export default function access(initialState: { currentUser?: CurrentUser } | und
     canViewSignalDefinitions: hasPermission(user, 'devices.view_signaldefinition'),
     canViewSerialBatches: hasPermission(user, 'devices.view_measurementbatch'),
     canViewBatchAnalyses: hasPermission(user, 'devices.view_measurementbatch') && hasPermission(user, 'algorithms.view_batchanalysisrun'),
+    canViewUsers: Boolean(user?.is_superuser),
     canPreviewDat: ['devices.add_testrun', 'devices.view_devicetype', 'devices.view_testdefinition', 'devices.view_signaldefinition']
       .every((permission) => hasPermission(user, permission)),
   };

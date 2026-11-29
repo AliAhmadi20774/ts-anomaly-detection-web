@@ -4,6 +4,8 @@ export interface CurrentUser {
   id: number;
   username: string;
   name: string;
+  first_name?: string;
+  last_name?: string;
   is_superuser: boolean;
   permissions: string[];
 }
@@ -11,6 +13,11 @@ export interface CurrentUser {
 export interface LoginParams {
   username: string;
   password: string;
+}
+
+export interface ChangePasswordParams {
+  current_password: string;
+  new_password: string;
 }
 
 export function getCurrentUser() {
@@ -24,6 +31,10 @@ export async function signIn(values: LoginParams) {
 
 export function signOut() {
   return apiRequest<void>('/auth/logout/', { method: 'POST', data: {} });
+}
+
+export function changePassword(data: ChangePasswordParams) {
+  return apiRequest<void>('/auth/password/', { method: 'POST', data });
 }
 
 export function hasPermission(user: CurrentUser | undefined, permission: string): boolean {

@@ -6,6 +6,7 @@ export default {
   'menu.serial-batch-detail': 'Batch details',
   'menu.serial-detail': 'Serial details',
   'menu.dat-preview': 'DAT file preview',
+  'menu.users': 'Users',
   'menu.backend-status': 'Backend connection',
   'menu.welcome': 'Welcome',
   'menu.more-blocks': 'More Blocks',

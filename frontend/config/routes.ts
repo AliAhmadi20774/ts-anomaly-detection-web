@@ -39,6 +39,10 @@ export default [
     component: './DatPreview', access: 'canPreviewDat',
   },
   {
+    path: '/users', name: 'users', icon: 'team',
+    component: './Users', access: 'canViewUsers',
+  },
+  {
     path: '/backend-status', name: 'backend-status', icon: 'api',
     component: './BackendStatus',
   },
