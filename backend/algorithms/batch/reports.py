@@ -7,7 +7,7 @@ from uuid import UUID
 from django.db.models import Case, CharField, Count, Exists, OuterRef, Subquery, Value, When
 
 from algorithms.models import WindowResult
-from algorithms.signal_data import SignalData
+from algorithms.services.signal_data import SignalData
 from devices.models import DeviceRun
 
 

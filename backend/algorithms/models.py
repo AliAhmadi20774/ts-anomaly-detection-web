@@ -316,7 +316,7 @@ class AnalysisRun(models.Model):
 
     Foreign keys identify the original records. Historical interpretation uses
     threshold, source_sample_rate_hz and settings_snapshot, never live settings.
-    Create and finish runs through inference.run_analysis.
+    Create and finish runs through services.inference.run_analysis.
     """
 
     class Status(models.TextChoices):

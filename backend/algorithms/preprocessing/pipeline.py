@@ -4,11 +4,11 @@ from collections.abc import Iterable, Iterator
 from copy import deepcopy
 from numbers import Real
 
-from algorithms._samples import snapshot_samples
-from algorithms._specs import validate_input_spec, validate_preprocessing, validate_preprocessing_input
-from algorithms.normalization import normalize_samples
-from algorithms.resampling import resample_samples, resampling_ratio, validate_sample_rate_hz
-from algorithms.windowing import SampleWindow, iter_windows
+from algorithms.preprocessing._samples import snapshot_samples
+from algorithms.preprocessing.normalization import normalize_samples
+from algorithms.preprocessing.resampling import resample_samples, resampling_ratio, validate_sample_rate_hz
+from algorithms.preprocessing.windowing import SampleWindow, iter_windows
+from algorithms.specifications import validate_input_spec, validate_preprocessing, validate_preprocessing_input
 
 
 def _normalize_windows(windows: Iterator[SampleWindow], step: dict) -> Iterator[SampleWindow]:

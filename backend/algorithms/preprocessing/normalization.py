@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from math import isfinite
 from numbers import Real
 
-from algorithms._samples import snapshot_samples
+from algorithms.preprocessing._samples import snapshot_samples
 
 
 def _finite_number(value) -> bool:

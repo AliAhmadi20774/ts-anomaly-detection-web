@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from django.test import SimpleTestCase
 
-from algorithms.model_cache import ModelCache
+from algorithms.services.model_cache import ModelCache
 
 
 class ModelCacheTests(SimpleTestCase):

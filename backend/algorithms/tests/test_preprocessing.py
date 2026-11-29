@@ -1,7 +1,7 @@
 from copy import deepcopy
 from unittest import TestCase
 
-from algorithms.preprocessing import iter_preprocessed_windows
+from algorithms.preprocessing.pipeline import iter_preprocessed_windows
 
 
 class PreprocessingExecutionTests(TestCase):

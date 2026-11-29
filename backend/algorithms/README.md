@@ -1,4 +1,27 @@
-# Model weights
+# Algorithms app
+
+## Code layout
+
+```text
+algorithms/
+  api/             HTTP views, serializers, permissions and pagination
+  services/        Model loading, weights, cache, signal data and inference
+  batch/           Execution plan, parallel execution, job queue and reports
+  preprocessing/   Pipeline, normalization, resampling and windowing
+  runtimes/        Algorithm implementations and shared runtime contracts
+  models.py        Database models
+  specifications.py  Framework-independent metadata validation
+  validators.py    Django validators referenced by migrations
+  management/      Management commands
+  migrations/      Database history
+  tests/           Tests grouped by subject
+```
+
+The API calls batch/services code; runtimes implement model-specific behavior.
+Package initializers stay empty. Database models and migration validator paths
+remain stable; this organization does not change API URLs or stored records.
+
+## Model weights
 
 `ModelArtifact` stores a private file reference and its size in bytes, without a
 content hash. `ModelVersion.weights` references that artifact. Versions without
@@ -13,14 +36,14 @@ device field on model versions. Version numbers remain unique per algorithm.
 The loading path has three parts:
 
 ```text
-loading.py                       Read the version and its weights from storage
+services/loading.py              Read the version and its weights from storage
   -> runtimes/registry.py        Choose the loading function by algorithm key
   -> runtimes/lstm_ae.py         Build LSTM-AE and load its trained weights
 ```
 
 `contracts.py` describes the shared interface; it does not run any loading code.
 
-`algorithms.loading.load_model_version(model_version_id)` reads the registered
+`algorithms.services.loading.load_model_version(model_version_id)` reads the registered
 version, validates its metadata and opens its file through Django storage. It
 copies the stream into a seekable temporary snapshot and checks the registered
 byte count before loading. This supports configured storage streams without
@@ -35,7 +58,7 @@ ordered `features` tuple. It does not yet define inference operations.
 `algorithms.runtimes.registry.get_model_loader(algorithm_key)` is the single
 place that selects a loading function. Its explicit `match` returns
 `load_lstm_ae` for `lstm_ae` and rejects unsupported keys. The function is returned,
-not called: `loading.py` calls it after reading and checking the weights file.
+not called: `services/loading.py` calls it after reading and checking the weights file.
 Imports stay inside each case, so unused frameworks are not loaded. There is no
 mutable registration state, wrapper loader or plugin discovery.
 
@@ -221,7 +244,7 @@ also validated by the analysis service before loading weights.
 ## Analyzing a stored test
 
 ```python
-from algorithms.inference import analyze_test
+from algorithms.services.inference import analyze_test
 
 result = analyze_test(test_run_id, config_id)
 for window in result.windows:
@@ -259,7 +282,7 @@ data nor persists results. Use `run_analysis` below for stored history.
 configured section's results:
 
 ```python
-from algorithms.inference import run_analysis
+from algorithms.services.inference import run_analysis
 
 analysis = run_analysis(test_run_id, config_id)
 for window in analysis.windows.all():
@@ -302,7 +325,7 @@ promising identical stochastic reconstructions on a later run.
 ## Parallel batch execution
 
 ```python
-from algorithms.batch import run_batch_analysis
+from algorithms.batch.execution import run_batch_analysis
 
 # Every test, serial and named section configuration in an imported batch.
 result = run_batch_analysis(batch_id, max_workers=4)
@@ -313,7 +336,7 @@ result = run_batch_analysis(batch_id, test_id=test_definition_id, max_workers=8)
 
 `max_workers` is a configurable concurrency limit, not a measured optimal value.
 The executor bounds both active work and submitted futures. Before processing
-sections, `signal_data.py` loads the union of required test/signal pairs in one
+sections, `services/signal_data.py` loads the union of required test/signal pairs in one
 database query. Every section/model shares those immutable raw samples. Unselected
 tests/signals are not loaded, and a later batch execution reads fresh measurements.
 The snapshot is released when execution ends; it is not a process-global cache.
@@ -341,7 +364,7 @@ entry. Store replacement weights as a new artifact/version. In-place changes to
 the same file are not detected. To release retained references or explicitly reload:
 
 ```python
-from algorithms.model_cache import ModelCache, model_cache
+from algorithms.services.model_cache import ModelCache, model_cache
 
 model_cache.clear()
 # Alternatively, give a caller explicit ownership of its model cache.
@@ -514,13 +537,13 @@ Stride and batch size belong to future analysis-run settings, not this field.
 
 ## Normalization primitive
 
-`algorithms.normalization.normalize_samples` executes one stored `normalize`
+`algorithms.preprocessing.normalization.normalize_samples` executes one stored `normalize`
 step on `[sample, feature]` rows. It is independent of Django, legacy code and
 model frameworks. Parameters must come from external training, in the same
 column order as `input_spec.features`; the function never fits a scaler.
 
 ```python
-from algorithms.normalization import normalize_samples
+from algorithms.preprocessing.normalization import normalize_samples
 
 step = {
     "type": "normalize", "method": "standardize",
@@ -540,12 +563,12 @@ Empty input returns an empty tuple after validating the normalization step.
 
 Metadata validation and execution share `validate_normalization`, ensuring that
 both accept the same fitted parameter format. Sample validation is shared with
-windowing in the private `_samples` module. Normalization can be called before
+windowing in the private `preprocessing/_samples.py` module. Normalization can be called before
 windowing or on each window's values; it does not change sample bounds.
 
 ## Preprocessing executor
 
-`algorithms.preprocessing.iter_preprocessed_windows` executes the stored steps
+`algorithms.preprocessing.pipeline.iter_preprocessed_windows` executes the stored steps
 in order. It requires exactly one `window` step and supports any declared
 `normalize` steps before or after it. `resample` steps execute before windowing,
 in their declared order relative to normalization. Valid metadata without a window can still
@@ -555,7 +578,7 @@ profile also fails explicitly. Resampling requires the actual input rate in
 An invalid or unsupported rate fails before measurements are consumed.
 
 ```python
-from algorithms.preprocessing import iter_preprocessed_windows
+from algorithms.preprocessing.pipeline import iter_preprocessed_windows
 
 profile = {
     "schema_version": 1,
@@ -578,7 +601,7 @@ No weights are loaded and no database query is made by this function.
 
 The executor validates the entire declaration, input specification and fitted
 vector lengths using the same rules as the Django metadata validators. These
-rules live in the framework-independent `_specs` module; the Django classes keep
+rules live in the framework-independent `specifications.py` module; the Django classes keep
 their existing migration-compatible paths and report Django `ValidationError`.
 The executor itself uses `ValueError` for invalid input.
 
@@ -604,13 +627,13 @@ part of this step.
 
 ## Resampling primitive
 
-`algorithms.resampling.resample_samples` aggregates `[sample, feature]` rows
+`algorithms.preprocessing.resampling.resample_samples` aggregates `[sample, feature]` rows
 using `mean`, `min` or `max`, independently for each feature. It supports equal
 rates and downsampling, including fractional ratios. Upsampling is rejected
 because these aggregation methods do not define an interpolation policy.
 
 ```python
-from algorithms.resampling import resample_samples
+from algorithms.preprocessing.resampling import resample_samples
 
 series = resample_samples(
     [[2], [4], [10], [14], [20]], source_sample_rate_hz=1000,
@@ -658,14 +681,14 @@ windows = list(iter_preprocessed_windows(
 
 ## Windowing primitive
 
-`algorithms.windowing.iter_windows` is a standalone, standard-library-only
+`algorithms.preprocessing.windowing.iter_windows` is a standalone, standard-library-only
 function. It has no Django, legacy-code, NumPy or model-framework dependency.
 Pass one time series as rows in `[sample, feature]` order; the caller is
 responsible for feature selection and order. For a scalar signal, wrap each value
 in a one-element row. Different serials or sections require separate calls.
 
 ```python
-from algorithms.windowing import iter_windows
+from algorithms.preprocessing.windowing import iter_windows
 
 windows = list(iter_windows(
     [[value] for value in range(1000)],

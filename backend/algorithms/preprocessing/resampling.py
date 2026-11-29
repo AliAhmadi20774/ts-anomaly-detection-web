@@ -7,7 +7,7 @@ from math import ceil, isfinite
 from numbers import Real
 from statistics import mean
 
-from algorithms._samples import snapshot_samples
+from algorithms.preprocessing._samples import snapshot_samples
 
 
 @dataclass(frozen=True, slots=True)

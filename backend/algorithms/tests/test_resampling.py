@@ -2,7 +2,7 @@ from dataclasses import FrozenInstanceError
 from sys import float_info
 from unittest import TestCase
 
-from algorithms.resampling import resample_samples
+from algorithms.preprocessing.resampling import resample_samples
 
 
 class ResamplingTests(TestCase):

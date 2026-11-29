@@ -5,8 +5,8 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from algorithms.models import Algorithm, ModelVersion
-from algorithms.normalization import normalize_samples
-from algorithms.preprocessing import iter_preprocessed_windows
+from algorithms.preprocessing.normalization import normalize_samples
+from algorithms.preprocessing.pipeline import iter_preprocessed_windows
 
 
 class PreprocessingTests(TestCase):

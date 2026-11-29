@@ -14,14 +14,14 @@ from django.test import TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 import torch
 
-from algorithms.artifacts import register_weights
-from algorithms.batch import run_batch_analysis
-from algorithms.inference import _read_configuration
-from algorithms.loading import load_model
-from algorithms.model_cache import ModelCache, model_cache
+from algorithms.services.artifacts import register_weights
+from algorithms.batch.execution import run_batch_analysis
+from algorithms.services.inference import _read_configuration
+from algorithms.services.loading import load_model
+from algorithms.services.model_cache import ModelCache, model_cache
 from algorithms.models import Algorithm, AnalysisRun, ModelVersion, SectionModelConfig, SectionModelInput, TestSection
 from algorithms.runtimes.lstm_ae import LSTMArchitecture, LSTMAutoencoder
-from algorithms.signal_data import SignalData
+from algorithms.services.signal_data import SignalData
 from devices.models import DeviceRun, DeviceType, MeasurementBatch, SignalDefinition, SignalTrace, TestDefinition, TestRun
 
 
@@ -122,10 +122,10 @@ class BatchAnalysisTests(TransactionTestCase):
 
         self.runtime.predict = predict_without_reentry
 
-        with patch("algorithms.inference._read_configuration", side_effect=prepare_together), patch(
-            "algorithms.inference._read_signals", side_effect=AssertionError("Batch samples must not be read again."),
-        ), patch("algorithms.batch.SignalData.load", side_effect=read_once) as read, patch(
-            "algorithms.inference.load_model", return_value=self.runtime,
+        with patch("algorithms.services.inference._read_configuration", side_effect=prepare_together), patch(
+            "algorithms.services.inference._read_signals", side_effect=AssertionError("Batch samples must not be read again."),
+        ), patch("algorithms.batch.execution.SignalData.load", side_effect=read_once) as read, patch(
+            "algorithms.services.inference.load_model", return_value=self.runtime,
         ) as load:
             result = self.execute(test_id=self.definition.pk, on_progress=report)
         self.assertEqual(len(readers), 2)
@@ -144,7 +144,7 @@ class BatchAnalysisTests(TransactionTestCase):
             self.assertEqual(analysis.windows.filter(status="anomaly").count(), 2 if analysis.threshold == 2.5 else 1)
 
     def test_all_tests_preserve_missing_and_unconfigured_tests_as_skips(self):
-        with patch("algorithms.inference.load_model", return_value=self.runtime):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime):
             result = self.execute()
         self.assertEqual((result.succeeded, result.failed, result.skipped), (4, 0, 2))
         self.assertEqual({item.status for item in result.items}, {"succeeded", "missing_test", "unconfigured"})
@@ -154,7 +154,7 @@ class BatchAnalysisTests(TransactionTestCase):
 
     def test_one_serials_data_failure_does_not_stop_other_serials(self):
         SignalTrace.objects.filter(test_run=self.runs[1]).delete()
-        with patch("algorithms.inference.load_model", return_value=self.runtime) as load:
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime) as load:
             result = self.execute(test_id=self.definition.pk)
         load.assert_called_once()
         self.assertEqual((result.succeeded, result.failed), (2, 2))
@@ -165,14 +165,14 @@ class BatchAnalysisTests(TransactionTestCase):
 
     def test_invalid_configuration_is_reported_without_stopping_valid_sections(self):
         self.configs[1].inputs.all().delete()
-        with patch("algorithms.inference.load_model", return_value=self.runtime):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime):
             result = self.execute(test_id=self.definition.pk)
         self.assertEqual((result.succeeded, result.failed), (2, 2))
         self.assertTrue(all(item.analysis_run_id is None for item in result.items if item.status == "failed"))
         self.assertEqual(AnalysisRun.objects.count(), 2)
 
     def test_repeated_batches_reuse_loaded_model_but_create_new_history(self):
-        with patch("algorithms.inference.load_model", return_value=self.runtime) as load:
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime) as load:
             first = self.execute(test_id=self.definition.pk)
             SignalTrace.objects.filter(test_run__in=self.runs).update(samples=[5, 6, 7, 8])
             second = self.execute(test_id=self.definition.pk)
@@ -189,7 +189,7 @@ class BatchAnalysisTests(TransactionTestCase):
         )
         self.configs[1].model_version = version
         self.configs[1].save()
-        with patch("algorithms.inference.load_model", side_effect=lambda version: self.runtime) as load:
+        with patch("algorithms.services.inference.load_model", side_effect=lambda version: self.runtime) as load:
             result = self.execute(test_id=self.definition.pk, model_cache=ModelCache())
         self.assertEqual(result.succeeded, 4)
         self.assertEqual(load.call_count, 2)
@@ -201,7 +201,7 @@ class BatchAnalysisTests(TransactionTestCase):
         torch.save(model.state_dict(), stream)
         register_weights(self.version.pk, ContentFile(stream.getvalue()), device_folder="device")
         with patch("algorithms.runtimes.lstm_ae.get_torch_device", return_value=torch.device("cpu")), patch(
-            "algorithms.inference.load_model", wraps=load_model,
+            "algorithms.services.inference.load_model", wraps=load_model,
         ) as load:
             result = self.execute(test_id=self.definition.pk)
         load.assert_called_once()
@@ -210,7 +210,7 @@ class BatchAnalysisTests(TransactionTestCase):
 
     def test_empty_batch_and_unconfigured_selection_never_load_a_model(self):
         empty = MeasurementBatch.objects.create(recorded_by=self.batch.recorded_by)
-        with patch("algorithms.inference.load_model") as load:
+        with patch("algorithms.services.inference.load_model") as load:
             result = run_batch_analysis(empty.pk)
             unconfigured = self.execute(test_id=self.other_test.pk)
         load.assert_not_called()
@@ -237,6 +237,6 @@ class BatchAnalysisTests(TransactionTestCase):
         def fail_progress(*args):
             raise RuntimeError("Broken UI callback")
 
-        with patch("algorithms.inference.load_model", return_value=self.runtime), self.assertLogs("algorithms.batch", level="ERROR"):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime), self.assertLogs("algorithms.batch.execution", level="ERROR"):
             result = self.execute(test_id=self.definition.pk, on_progress=fail_progress)
         self.assertEqual(result.succeeded, 4)

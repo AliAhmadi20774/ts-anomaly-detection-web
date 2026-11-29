@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.core.files import File
 from django.core.management.base import BaseCommand, CommandError
 
-from algorithms.artifacts import register_weights
+from algorithms.services.artifacts import register_weights
 from algorithms.models import ModelVersion
 
 

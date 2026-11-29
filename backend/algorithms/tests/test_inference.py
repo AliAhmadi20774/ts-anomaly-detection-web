@@ -12,8 +12,8 @@ from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
 import torch
 
-from algorithms.artifacts import register_weights
-from algorithms.inference import analyze_test
+from algorithms.services.artifacts import register_weights
+from algorithms.services.inference import analyze_test
 from algorithms.models import Algorithm, ModelArtifact, ModelVersion, SectionModelConfig, SectionModelInput, TestSection
 from algorithms.runtimes.lstm_ae import LSTMArchitecture, LSTMAutoencoder
 from algorithms.runtimes.torch_inference import ReconstructionResult
@@ -101,7 +101,7 @@ class TestInferenceTests(TestCase):
         return analyze_test(self.test_run.pk, self.config.pk)
 
     def test_selects_feature_order_batches_all_windows_and_returns_plain_scores(self):
-        with patch("algorithms.inference.load_model", return_value=self.runtime) as load:
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime) as load:
             result = self.analyze()
         load.assert_called_once()
         self.assertEqual([len(data) for data, _ in self.runtime.calls], [2, 2, 1])
@@ -122,7 +122,7 @@ class TestInferenceTests(TestCase):
         self.assertTrue(all(window.status == "anomaly" for window in result.windows))
 
     def test_custom_threshold_includes_equality_in_normal_and_does_not_change_scores(self):
-        with patch("algorithms.inference.load_model", return_value=self.runtime):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime):
             result = self.analyze(threshold=328.25)
             higher = self.analyze(threshold=2000)
         self.assertEqual(result.threshold, 328.25)
@@ -133,14 +133,14 @@ class TestInferenceTests(TestCase):
 
     def test_zero_threshold_accepts_zero_error_and_flags_positive_error(self):
         prediction = SimpleNamespace(scores=torch.tensor([0., 1.]), reconstruction_repeats=3)
-        with patch("algorithms.inference.load_model", return_value=self.runtime):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime):
             with patch.object(self.runtime, "predict", return_value=prediction):
                 result = self.analyze(threshold=0, end_sample=3)
         self.assertEqual([window.status for window in result.windows], ["normal", "anomaly"])
         self.assertIs(type(result.threshold), float)
 
     def test_section_bounds_are_absolute_and_windows_do_not_cross_them(self):
-        with patch("algorithms.inference.load_model", return_value=self.runtime):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime):
             result = self.analyze(start_sample=1, end_sample=5)
         self.assertEqual([(w.start_sample, w.end_sample) for w in result.windows], [(1, 3), (2, 4), (3, 5)])
         self.assertEqual(self.runtime.calls[0][0][0], ((2, 20), (3, 30)))
@@ -150,7 +150,7 @@ class TestInferenceTests(TestCase):
         self.version.input_spec["sample_rate_hz"] = 500
         self.version.preprocessing["steps"].insert(0, {"type": "resample", "method": "mean"})
         self.version.save()
-        with patch("algorithms.inference.load_model", return_value=self.runtime):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime):
             result = self.analyze(start_sample=2, end_sample=6)
         self.assertEqual(len(result.windows), 1)
         self.assertEqual(result.source_sample_rate_hz, 1000)
@@ -168,7 +168,7 @@ class TestInferenceTests(TestCase):
         signals = list(SignalTrace.objects.values())
         run = TestRun.objects.values().get(pk=self.test_run.pk)
         weights = Path(self.artifact.file.path).read_bytes()
-        with patch("algorithms.inference.load_model", return_value=self.runtime):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime):
             result = self.analyze()
         self.assertEqual(result.windows[0].score, 0.5)
         self.assertEqual(ModelVersion.objects.values().get(pk=self.version.pk), metadata)
@@ -194,7 +194,7 @@ class TestInferenceTests(TestCase):
 
     def test_incomplete_bindings_are_not_inferred_from_matching_signal_names(self):
         self.config.inputs.filter(feature_name="temperature").delete()
-        with patch("algorithms.inference.load_model") as load:
+        with patch("algorithms.services.inference.load_model") as load:
             with self.assertRaisesMessage(ValidationError, "Every model feature must have exactly one explicit signal binding"):
                 self.analyze()
             load.assert_not_called()
@@ -202,7 +202,7 @@ class TestInferenceTests(TestCase):
     def test_empty_unequal_and_nonfinite_signals_fail_before_loading(self):
         trace = SignalTrace.objects.get(test_run=self.test_run, signal_definition__name="temperature")
         for samples in ([], [1, 2], [1, 2, 3, 4, 5, float("nan")]):
-            with self.subTest(samples=samples), patch("algorithms.inference.load_model") as load:
+            with self.subTest(samples=samples), patch("algorithms.services.inference.load_model") as load:
                 trace.samples = samples
                 trace.save()
                 with self.assertRaises(ValidationError):
@@ -228,7 +228,7 @@ class TestInferenceTests(TestCase):
         ):
             self.section.refresh_from_db()
             self.config.refresh_from_db()
-            with self.subTest(options=options), patch("algorithms.inference.load_model") as load:
+            with self.subTest(options=options), patch("algorithms.services.inference.load_model") as load:
                 with self.assertRaises(ValidationError):
                     self.analyze(**options)
                 load.assert_not_called()
@@ -236,7 +236,7 @@ class TestInferenceTests(TestCase):
     def test_outside_or_too_short_sample_ranges_fail_before_model_loading(self):
         for options in ({"end_sample": 7}, {"start_sample": 6}, {"start_sample": 5}, {"start_sample": 3, "end_sample": 4}):
             self.section.start_sample, self.section.end_sample = 0, 6
-            with self.subTest(options=options), patch("algorithms.inference.load_model") as load:
+            with self.subTest(options=options), patch("algorithms.services.inference.load_model") as load:
                 with self.assertRaises(ValidationError):
                     self.analyze(**options)
                 load.assert_not_called()
@@ -254,7 +254,7 @@ class TestInferenceTests(TestCase):
 
     def test_loading_only_runtime_is_not_treated_as_an_inference_runtime(self):
         runtime = SimpleNamespace(algorithm_key="lstm_ae", features=("temperature", "pressure"))
-        with patch("algorithms.inference.load_model", return_value=runtime):
+        with patch("algorithms.services.inference.load_model", return_value=runtime):
             with self.assertRaisesMessage(ValidationError, "does not support reconstruction-based analysis"):
                 self.analyze()
 
@@ -262,12 +262,12 @@ class TestInferenceTests(TestCase):
         for scores in (torch.tensor(1.), torch.ones(2, 1), torch.ones(1), torch.tensor([True, False]),
                        torch.tensor([float("nan"), 1]), torch.tensor([-1., 1])):
             prediction = SimpleNamespace(scores=scores, reconstruction_repeats=3)
-            with self.subTest(scores=scores), patch("algorithms.inference.load_model", return_value=self.runtime):
+            with self.subTest(scores=scores), patch("algorithms.services.inference.load_model", return_value=self.runtime):
                 with patch.object(self.runtime, "predict", return_value=prediction):
                     with self.assertRaisesMessage(ValidationError, "one finite, non-negative score per window"):
                         self.analyze()
         prediction = SimpleNamespace(scores=torch.ones(2), reconstruction_repeats=4)
-        with patch("algorithms.inference.load_model", return_value=self.runtime), patch.object(self.runtime, "predict", return_value=prediction):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime), patch.object(self.runtime, "predict", return_value=prediction):
             with self.assertRaisesMessage(ValidationError, "requested reconstruction repeat count"):
                 self.analyze()
 
@@ -279,14 +279,14 @@ class TestInferenceTests(TestCase):
 
     def test_signal_renames_do_not_change_explicit_bindings(self):
         SignalDefinition.objects.filter(test=self.definition, name="temperature").update(name="temperature_c")
-        with patch("algorithms.inference.load_model", return_value=self.runtime):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime):
             result = self.analyze()
         self.assertEqual(self.runtime.calls[0][0][0], ((1, 10), (2, 20)))
         self.assertEqual(result.features, ("temperature", "pressure"))
 
     def test_missing_measured_trace_is_rejected_before_loading(self):
         SignalTrace.objects.filter(test_run=self.test_run, signal_definition__name="temperature").delete()
-        with patch("algorithms.inference.load_model") as load:
+        with patch("algorithms.services.inference.load_model") as load:
             with self.assertRaisesMessage(ValidationError, "Missing measured signal"):
                 self.analyze()
             load.assert_not_called()
@@ -295,7 +295,7 @@ class TestInferenceTests(TestCase):
         other = TestDefinition.objects.create(name="Other", device_type=self.definition.device_type, sample_rate_hz=1000)
         self.section.test = other
         self.section.save()
-        with patch("algorithms.inference.load_model") as load:
+        with patch("algorithms.services.inference.load_model") as load:
             with self.assertRaisesMessage(ValidationError, "run must belong to the section's test definition"):
                 self.analyze()
             load.assert_not_called()
@@ -308,7 +308,7 @@ class TestInferenceTests(TestCase):
         )
         for binding in self.config.inputs.all():
             SectionModelInput.objects.create(config=config, feature_name=binding.feature_name, signal=binding.signal)
-        with patch("algorithms.inference.load_model", return_value=self.runtime):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime):
             first = self.analyze()
             result = analyze_test(self.test_run.pk, config.pk)
         self.assertEqual((first.threshold, result.threshold), (0.35, 2000))
@@ -327,7 +327,7 @@ class TestInferenceTests(TestCase):
             TestSection.objects.filter(pk=self.section.pk).update(start_sample=2)
             return self.runtime
 
-        with patch("algorithms.inference.load_model", side_effect=load_and_edit):
+        with patch("algorithms.services.inference.load_model", side_effect=load_and_edit):
             result = self.analyze()
         self.assertEqual(result.threshold, 0.35)
         self.assertEqual(result.inference_params, {"reconstruction_repeats": 3})

@@ -5,7 +5,7 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from algorithms.preprocessing import iter_preprocessed_windows
+from algorithms.preprocessing.pipeline import iter_preprocessed_windows
 from algorithms.runtimes.lstm_ae import LSTMArchitecture, LSTMAutoencoder
 
 

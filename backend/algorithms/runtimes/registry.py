@@ -1,7 +1,7 @@
 """Choose the loading function for each supported algorithm."""
 
 from algorithms.runtimes.contracts import ModelLoader
-from algorithms._specs import validate_json_object
+from algorithms.specifications import validate_json_object
 
 
 def get_model_loader(algorithm_key: str) -> ModelLoader:

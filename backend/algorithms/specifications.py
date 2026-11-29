@@ -3,7 +3,7 @@
 import json
 import math
 
-from algorithms.normalization import validate_normalization
+from algorithms.preprocessing.normalization import validate_normalization
 
 
 def _require_fields(value: dict, expected: set[str]) -> None:

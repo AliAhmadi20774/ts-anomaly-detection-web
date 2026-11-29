@@ -5,9 +5,9 @@ from dataclasses import dataclass, field
 import json
 from threading import Lock
 
-from algorithms.loading import load_model
 from algorithms.models import ModelVersion
 from algorithms.runtimes.contracts import ModelRuntime
+from algorithms.services.loading import load_model
 
 
 @dataclass(slots=True)

@@ -11,10 +11,10 @@ from uuid import UUID
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import close_old_connections, connections, transaction
 
-from algorithms.inference import AnalysisExecutionError, run_analysis
-from algorithms.model_cache import ModelCache, model_cache as shared_model_cache
 from algorithms.models import BatchAnalysisTask, SectionModelConfig, SectionModelInput
-from algorithms.signal_data import SignalData
+from algorithms.services.inference import AnalysisExecutionError, run_analysis
+from algorithms.services.model_cache import ModelCache, model_cache as shared_model_cache
+from algorithms.services.signal_data import SignalData
 from devices.models import DeviceRun, MeasurementBatch, TestDefinition, TestRun
 
 

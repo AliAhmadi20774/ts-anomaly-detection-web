@@ -1,5 +1,8 @@
 # Backend development
 
+The [algorithms app layout](algorithms/README.md#code-layout) separates the API,
+model services, batch execution, preprocessing and algorithm runtimes.
+
 ## CPU and GPU deployment
 
 Model loaders automatically prefer the first visible CUDA GPU and otherwise use

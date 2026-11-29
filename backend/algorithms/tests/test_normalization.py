@@ -1,8 +1,8 @@
 from copy import deepcopy
 from unittest import TestCase
 
-from algorithms.normalization import normalize_samples
-from algorithms.windowing import iter_windows
+from algorithms.preprocessing.normalization import normalize_samples
+from algorithms.preprocessing.windowing import iter_windows
 
 
 class NormalizationTests(TestCase):

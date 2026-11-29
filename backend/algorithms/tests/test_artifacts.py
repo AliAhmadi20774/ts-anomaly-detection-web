@@ -12,7 +12,7 @@ from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase, override_settings
 
-from algorithms.artifacts import register_weights
+from algorithms.services.artifacts import register_weights
 from algorithms.models import Algorithm, ModelArtifact, ModelVersion
 
 

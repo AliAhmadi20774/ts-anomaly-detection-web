@@ -12,8 +12,8 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITransactionTestCase
 import torch
 
-from algorithms.batch_jobs import interrupt_stale_jobs, process_next_job
-from algorithms.model_cache import model_cache
+from algorithms.batch.jobs import interrupt_stale_jobs, process_next_job
+from algorithms.services.model_cache import model_cache
 from algorithms.models import (
     Algorithm, AnalysisRun, BatchAnalysisRun, BatchAnalysisTask, ModelVersion,
     SectionModelConfig, SectionModelInput, TestSection, WindowResult,
@@ -73,7 +73,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         return BatchAnalysisRun.objects.get(pk=response.data["id"])
 
     def execute(self):
-        with patch("algorithms.inference.load_model", return_value=self.runtime) as load:
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime) as load:
             self.assertTrue(process_next_job())
         return load
 
@@ -85,7 +85,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.client.force_authenticate(self.reader)
 
     def test_post_only_queues_then_worker_persists_linked_results_and_progress(self):
-        with patch("algorithms.inference.load_model") as load:
+        with patch("algorithms.services.inference.load_model") as load:
             job = self.create_job()
         load.assert_not_called()
         self.assertEqual(AnalysisRun.objects.count(), 0)
@@ -150,7 +150,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
 
     def test_history_reads_and_page_reopening_never_start_or_repeat_execution(self):
         job = self.create_job()
-        with patch("algorithms.batch_jobs.execute_batch_plan") as execute:
+        with patch("algorithms.batch.jobs.execute_batch_plan") as execute:
             for url in (reverse("batch-analysis-run-detail", args=[job.pk]), reverse("batch-analysis-run-items", args=[job.pk])):
                 self.assertEqual(self.client.get(url).status_code, 200)
             self.assertEqual(self.client.get(self.url, {"batch": self.batch.pk}).data["count"], 1)
@@ -168,7 +168,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
             finally:
                 connections.close_all()
 
-        with patch("algorithms.inference.load_model", return_value=self.runtime) as load, ThreadPoolExecutor(max_workers=2) as executor:
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime) as load, ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(lambda _: process(), range(2)))
         self.assertEqual(sorted(results), [False, True])
         self.assertEqual(AnalysisRun.objects.count(), 2)
@@ -181,7 +181,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         BatchAnalysisRun.objects.filter(pk=job.pk).update(status="running", heartbeat_at=timezone.now() - timedelta(minutes=10))
         BatchAnalysisTask.objects.filter(pk=task.pk).update(status="running")
         AnalysisRun.objects.filter(batch_task=task).update(status="running", finished_at=None)
-        with patch("algorithms.inference.load_model") as load:
+        with patch("algorithms.services.inference.load_model") as load:
             interrupt_stale_jobs()
             self.assertFalse(process_next_job())
         load.assert_not_called()
@@ -193,7 +193,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
 
     def test_fatal_coordinator_failure_finishes_job_without_exposing_diagnostics(self):
         job = self.create_job()
-        with patch("algorithms.batch_jobs.execute_batch_plan", side_effect=RuntimeError("Private /models/weights.bin")), self.assertLogs("algorithms.batch_jobs", level="ERROR"):
+        with patch("algorithms.batch.jobs.execute_batch_plan", side_effect=RuntimeError("Private /models/weights.bin")), self.assertLogs("algorithms.batch.jobs", level="ERROR"):
             self.assertTrue(process_next_job())
         job.refresh_from_db()
         self.assertEqual(job.status, "failed")
@@ -257,7 +257,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
             self.assertEqual(method(detail, {}, format="json").status_code, 405)
 
     def test_database_failure_returns_service_unavailable(self):
-        with patch("algorithms.batch_views.create_batch_job", side_effect=DatabaseError("Private connection diagnostic")), self.assertLogs("algorithms.batch_views", level="ERROR"):
+        with patch("algorithms.api.batch_views.create_batch_job", side_effect=DatabaseError("Private connection diagnostic")), self.assertLogs("algorithms.api.batch_views", level="ERROR"):
             response = self.client.post(self.url, {"batch": str(self.batch.pk)}, format="json")
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("Private", str(response.data))
@@ -291,7 +291,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100)
         self.config.inputs.all().delete()
         DeviceRun.objects.filter(pk=self.runs[0].device_run_id).update(serial_number="Renamed")
-        with patch("algorithms.inference.load_model") as load:
+        with patch("algorithms.services.inference.load_model") as load:
             response = self.client.get(reverse("batch-analysis-run-report", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
         load.assert_not_called()
         self.assertEqual(response.status_code, 200, response.data)

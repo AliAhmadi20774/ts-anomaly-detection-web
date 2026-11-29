@@ -16,7 +16,7 @@ from django.conf import settings
 from django.db import DatabaseError, close_old_connections, connections, transaction
 from django.utils import timezone
 
-from algorithms.batch import BatchAnalysisItem, _plan, execute_batch_plan
+from algorithms.batch.execution import BatchAnalysisItem, _plan, execute_batch_plan
 from algorithms.models import AnalysisRun, BatchAnalysisRun, BatchAnalysisTask, SectionModelConfig
 from devices.models import MeasurementBatch, TestDefinition
 

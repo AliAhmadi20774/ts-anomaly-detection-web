@@ -5,7 +5,7 @@ import math
 from django.core.exceptions import ValidationError
 from django.utils.deconstruct import deconstructible
 
-from algorithms._specs import (
+from algorithms.specifications import (
     validate_input_spec,
     validate_json_object,
     validate_preprocessing,

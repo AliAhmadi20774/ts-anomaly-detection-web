@@ -14,8 +14,8 @@ from django.db.models.deletion import ProtectedError
 from django.test import TransactionTestCase, override_settings
 import torch
 
-from algorithms.artifacts import register_weights
-from algorithms.inference import AnalysisExecutionError, run_analysis
+from algorithms.services.artifacts import register_weights
+from algorithms.services.inference import AnalysisExecutionError, run_analysis
 from algorithms.models import (
     Algorithm, AnalysisRun, ModelVersion, SectionModelConfig, SectionModelInput, TestSection, WindowResult,
 )
@@ -75,7 +75,7 @@ class AnalysisRunTests(TransactionTestCase):
         )
 
     def execute(self):
-        with patch("algorithms.inference.load_model", return_value=self.runtime):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime):
             return run_analysis(self.test_run.pk, self.config.pk)
 
     def test_success_persists_one_joint_score_per_window_and_settings(self):
@@ -128,7 +128,7 @@ class AnalysisRunTests(TransactionTestCase):
             ModelVersion.objects.filter(pk=self.version.pk).update(preprocessing=None)
             return self.runtime
 
-        with patch("algorithms.inference.load_model", side_effect=load_and_edit):
+        with patch("algorithms.services.inference.load_model", side_effect=load_and_edit):
             analysis = run_analysis(self.test_run.pk, self.config.pk)
         self.assertEqual(analysis.threshold, 2.5)
         self.assertEqual(analysis.settings_snapshot["stride"], 1)
@@ -171,7 +171,7 @@ class AnalysisRunTests(TransactionTestCase):
             create(windows[:1], **options)
             raise IntegrityError("Test persistence failure")
 
-        with patch("algorithms.inference.WindowResult.objects.bulk_create", side_effect=insert_then_fail):
+        with patch("algorithms.services.inference.WindowResult.objects.bulk_create", side_effect=insert_then_fail):
             with self.assertRaises(AnalysisExecutionError) as caught:
                 self.execute()
         self.assertIsInstance(caught.exception.__cause__, IntegrityError)
@@ -207,7 +207,7 @@ class AnalysisRunTests(TransactionTestCase):
 
         self.runtime.predict = fail_inference
         with patch.object(AnalysisRun, "save", autospec=True, side_effect=fail_recording):
-            with self.assertLogs("algorithms.inference", level="ERROR"):
+            with self.assertLogs("algorithms.services.inference", level="ERROR"):
                 with self.assertRaises(AnalysisExecutionError) as caught:
                     self.execute()
         self.assertIsInstance(caught.exception.__cause__, RuntimeError)
@@ -217,7 +217,7 @@ class AnalysisRunTests(TransactionTestCase):
 
     def test_missing_measured_data_is_recorded_as_failure_without_loading(self):
         SignalTrace.objects.all().delete()
-        with patch("algorithms.inference.load_model") as load:
+        with patch("algorithms.services.inference.load_model") as load:
             with self.assertRaises(AnalysisExecutionError) as caught:
                 run_analysis(self.test_run.pk, self.config.pk)
             load.assert_not_called()

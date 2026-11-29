@@ -7,13 +7,13 @@ from typing import BinaryIO
 import torch
 from torch import nn
 
-from algorithms._specs import validate_input_spec, validate_json_object
 from algorithms.runtimes.torch_device import as_numeric_tensor, get_torch_device, to_model_tensor
 from algorithms.runtimes.torch_inference import (
     ReconstructionResult,
     reconstruct_batch,
     validate_reconstruction_repeats,
 )
+from algorithms.specifications import validate_input_spec, validate_json_object
 
 
 @dataclass(frozen=True, slots=True)

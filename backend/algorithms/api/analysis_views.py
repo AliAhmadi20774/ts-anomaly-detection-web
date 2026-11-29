@@ -3,18 +3,12 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from rest_framework.decorators import action
 from rest_framework.mixins import RetrieveModelMixin
-from rest_framework.pagination import PageNumberPagination
 from rest_framework.viewsets import GenericViewSet
 
+from algorithms.api.analysis_serializers import AnalysisRunDetailSerializer, WindowResultQuerySerializer, WindowResultSerializer
+from algorithms.api.pagination import AnalysisPagination
+from algorithms.api.permissions import AnalysisPermissions
 from algorithms.models import AnalysisRun, WindowResult
-from algorithms.permissions import AnalysisPermissions
-from algorithms.serializers import AnalysisRunDetailSerializer, WindowResultQuerySerializer, WindowResultSerializer
-
-
-class AnalysisPagination(PageNumberPagination):
-    page_size = 50
-    page_size_query_param = "page_size"
-    max_page_size = 100
 
 
 @method_decorator(never_cache, name="dispatch")

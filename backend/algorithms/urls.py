@@ -1,7 +1,7 @@
 from rest_framework.routers import SimpleRouter
 
-from algorithms.views import AnalysisRunViewSet
-from algorithms.batch_views import BatchAnalysisRunViewSet
+from algorithms.api.analysis_views import AnalysisRunViewSet
+from algorithms.api.batch_views import BatchAnalysisRunViewSet
 
 
 router = SimpleRouter()

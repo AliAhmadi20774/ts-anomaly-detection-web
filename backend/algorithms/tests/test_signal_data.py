@@ -3,7 +3,7 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
-from algorithms.signal_data import SignalData
+from algorithms.services.signal_data import SignalData
 from devices.models import DeviceRun, DeviceType, MeasurementBatch, SignalDefinition, SignalTrace, TestDefinition, TestRun
 
 

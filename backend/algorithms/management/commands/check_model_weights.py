@@ -3,7 +3,7 @@ from uuid import UUID
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 
-from algorithms.loading import load_model_version
+from algorithms.services.loading import load_model_version
 from algorithms.models import ModelVersion
 
 

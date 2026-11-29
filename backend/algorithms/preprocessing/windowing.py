@@ -4,7 +4,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from numbers import Real
 
-from algorithms._samples import snapshot_samples
+from algorithms.preprocessing._samples import snapshot_samples
 
 
 @dataclass(frozen=True, slots=True)

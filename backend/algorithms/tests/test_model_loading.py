@@ -12,8 +12,8 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
-from algorithms.artifacts import register_weights
-from algorithms.loading import load_model_version
+from algorithms.services.artifacts import register_weights
+from algorithms.services.loading import load_model_version
 from algorithms.models import Algorithm, ModelArtifact, ModelVersion
 from algorithms.runtimes.contracts import ModelRuntime
 from algorithms.runtimes.lstm_ae import LSTMArchitecture, LSTMAutoencoder
@@ -87,7 +87,7 @@ class ModelLoadingTests(TestCase):
         artifact = self.register()
         for content in (self.content[:-10], self.content + b"extra"):
             Path(artifact.file.path).write_bytes(content)
-            with self.subTest(size=len(content)), patch("algorithms.loading.get_model_loader") as resolve:
+            with self.subTest(size=len(content)), patch("algorithms.services.loading.get_model_loader") as resolve:
                 with self.assertRaisesMessage(ValidationError, "file size differs"):
                     load_model_version(self.version.pk)
                 resolve.return_value.assert_not_called()
@@ -139,7 +139,7 @@ class ModelLoadingTests(TestCase):
             received.update(content=source.read(), architecture_params=architecture_params, input_spec=input_spec)
             return ExampleRuntime("example_detector", tuple(input_spec["features"]))
 
-        with patch("algorithms.loading.get_model_loader", return_value=load_example) as resolve:
+        with patch("algorithms.services.loading.get_model_loader", return_value=load_example) as resolve:
             runtime = load_model_version(self.version.pk)
         resolve.assert_called_once_with("example_detector")
         self.assertEqual(runtime, ExampleRuntime("example_detector", ("pressure", "temperature")))
@@ -161,7 +161,7 @@ class ModelLoadingTests(TestCase):
 
             with (
                 self.subTest(result=result),
-                patch("algorithms.loading.get_model_loader", return_value=load_example),
+                patch("algorithms.services.loading.get_model_loader", return_value=load_example),
                 self.assertRaisesMessage(ValidationError, message),
             ):
                 load_model_version(self.version.pk)
@@ -174,7 +174,7 @@ class ModelLoadingTests(TestCase):
             return ExampleRuntime("lstm_ae", tuple(input_spec["features"]))
 
         with (
-            patch("algorithms.loading.get_model_loader", return_value=load_reordered),
+            patch("algorithms.services.loading.get_model_loader", return_value=load_reordered),
             self.assertRaisesMessage(ValidationError, "features do not match"),
         ):
             load_model_version(self.version.pk)

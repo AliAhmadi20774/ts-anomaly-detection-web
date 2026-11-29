@@ -1,7 +1,7 @@
 from dataclasses import FrozenInstanceError
 from unittest import TestCase
 
-from algorithms.windowing import iter_windows
+from algorithms.preprocessing.windowing import iter_windows
 
 
 class WindowingTests(TestCase):
