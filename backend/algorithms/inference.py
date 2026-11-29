@@ -1,19 +1,25 @@
 """Analyze stored test signals with a registered reconstruction model."""
 
+from copy import deepcopy
 from dataclasses import dataclass
 from itertools import islice
+import logging
 import math
 from typing import Literal
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import DatabaseError, transaction
+from django.utils import timezone
 
 from algorithms.loading import load_model
-from algorithms.models import SectionModelConfig
+from algorithms.models import AnalysisRun, SectionModelConfig, WindowResult
 from algorithms.preprocessing import iter_preprocessed_windows
 from algorithms.runtimes.contracts import ReconstructionRuntime
 from devices.models import SignalTrace, TestRun
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +83,7 @@ def _read_configuration(test_run_id, config_id):
         config.model_version.full_clean()
         config.full_clean()
         if test_run.test_id != config.section.test_id:
-            raise ValueError("The test run must belong to the section's test definition.")
+            raise ValidationError("The test run must belong to the section's test definition.")
 
         bindings = list(config.inputs.select_related("signal").select_for_update(of=("self", "signal")))
         features = config.model_version.input_spec["features"]
@@ -85,12 +91,11 @@ def _read_configuration(test_run_id, config_id):
         for binding in bindings:
             binding.config = config
             binding.full_clean()
-            by_feature[binding.feature_name] = binding.signal_id
+            by_feature[binding.feature_name] = binding
         if set(by_feature) != set(features):
-            raise ValueError("Every model feature must have exactly one explicit signal binding.")
-        signal_ids = tuple(by_feature[feature] for feature in features)
-        columns = _read_signals(test_run, signal_ids)
-    return test_run, config, signal_ids, columns
+            raise ValidationError("Every model feature must have exactly one explicit signal binding.")
+        ordered_bindings = tuple(by_feature[feature] for feature in features)
+    return test_run, config, ordered_bindings
 
 
 def analyze_test(test_run_id, config_id) -> AnalysisResult:
@@ -107,8 +112,14 @@ def analyze_test(test_run_id, config_id) -> AnalysisResult:
     The model loads once and batches follow its device and dtype automatically.
     Missing IDs raise DoesNotExist; invalid configurations raise ValidationError.
     """
+    return _analyze_prepared(*_read_configuration(test_run_id, config_id))
+
+
+def _analyze_prepared(test_run, config, bindings) -> AnalysisResult:
+    """Execute the already-read settings; do not re-read mutable configuration."""
     try:
-        test_run, config, signal_ids, columns = _read_configuration(test_run_id, config_id)
+        signal_ids = tuple(binding.signal_id for binding in bindings)
+        columns = _read_signals(test_run, signal_ids)
         version = config.model_version
         features = version.input_spec["features"]
         start_sample, end_sample = config.section.start_sample, config.section.end_sample
@@ -160,3 +171,82 @@ def analyze_test(test_run_id, config_id) -> AnalysisResult:
         )
     except ValueError as error:
         raise ValidationError(str(error)) from error
+
+
+def _settings_snapshot(config, bindings) -> dict:
+    """Copy versioned metadata and ordered bindings, without copying signal data."""
+    version = config.model_version
+    section = config.section
+    return deepcopy({
+        "schema_version": 1,
+        "config_name": config.name,
+        "section": {
+            "id": str(section.pk), "test_definition_id": str(section.test_id),
+            "name": section.name, "start_sample": section.start_sample, "end_sample": section.end_sample,
+        },
+        "model": {
+            "algorithm_key": version.algorithm.key, "version": version.version,
+            "architecture_params": version.architecture_params,
+            "input_spec": version.input_spec, "preprocessing": version.preprocessing,
+            "weights": None if version.weights is None else {
+                "id": str(version.weights_id), "file": version.weights.file.name,
+                "size_bytes": version.weights.size_bytes,
+            },
+        },
+        "inputs": [
+            {"feature_name": binding.feature_name, "signal_id": str(binding.signal_id), "signal_name": binding.signal.name}
+            for binding in bindings
+        ],
+        "stride": config.stride,
+        "batch_size": config.batch_size,
+        "inference_params": config.inference_params,
+        "scoring": {"method": "mse", "aggregation": "joint", "threshold_comparison": "gt"},
+    })
+
+
+def run_analysis(test_run_id, config_id) -> AnalysisRun:
+    """Execute and persist one analysis attempt using a single settings snapshot.
+
+    Call under autocommit, outside request/caller-owned transactions. The running
+    record commits before model execution. Successful windows and the succeeded
+    state commit together; a failed attempt keeps no windows and re-raises its
+    original exception. Invalid IDs/configuration create no attempt.
+
+    Repeated calls create independent history. A process killed before completion
+    can leave a running record; worker recovery is outside this synchronous step.
+    """
+    if not transaction.get_autocommit():
+        raise RuntimeError("run_analysis must be called outside a database transaction.")
+    test_run, config, bindings = _read_configuration(test_run_id, config_id)
+    analysis = AnalysisRun(
+        test_run=test_run, config=config, model_version=config.model_version,
+        threshold=config.threshold, source_sample_rate_hz=test_run.sample_rate_hz,
+        settings_snapshot=_settings_snapshot(config, bindings),
+    )
+    analysis.full_clean()
+    analysis.save(force_insert=True)
+    try:
+        result = _analyze_prepared(test_run, config, bindings)
+        with transaction.atomic():
+            WindowResult.objects.bulk_create([
+                WindowResult(
+                    analysis_run=analysis, start_sample=window.start_sample, end_sample=window.end_sample,
+                    score=window.score, status=window.status,
+                )
+                for window in result.windows
+            ], batch_size=1000)
+            analysis.status = AnalysisRun.Status.SUCCEEDED
+            analysis.finished_at = timezone.now()
+            analysis.save(update_fields=["status", "finished_at"])
+    except Exception as error:
+        analysis.status = AnalysisRun.Status.FAILED
+        analysis.finished_at = timezone.now()
+        message = "; ".join(error.messages) if isinstance(error, ValidationError) else str(error)
+        analysis.error_message = message.strip()[:4000] or type(error).__name__
+        try:
+            analysis.save(update_fields=["status", "finished_at", "error_message"])
+        except DatabaseError:
+            # A database outage must not hide the original execution failure.
+            logger.exception("Could not record failure for analysis %s.", analysis.pk)
+        raise
+    return analysis

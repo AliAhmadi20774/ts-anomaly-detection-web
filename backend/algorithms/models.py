@@ -4,10 +4,12 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models
 from django.db.models.lookups import Exact
+from django.utils import timezone
 
 from algorithms.runtimes.registry import validate_inference_params
 from algorithms.validators import (
-    InputSpecValidator, JsonObjectValidator, NonNegativeFiniteValidator, PreprocessingValidator,
+    InputSpecValidator, JsonObjectValidator, NonNegativeFiniteValidator, PositiveFiniteValidator,
+    PreprocessingValidator,
 )
 
 
@@ -232,3 +234,89 @@ class SectionModelInput(models.Model):
 
     def __str__(self) -> str:
         return self.feature_name
+
+
+class AnalysisRun(models.Model):
+    """One analysis attempt, preserving the settings actually used at execution.
+
+    Foreign keys identify the original records. Historical interpretation uses
+    threshold, source_sample_rate_hz and settings_snapshot, never live settings.
+    Create and finish runs through inference.run_analysis.
+    """
+
+    class Status(models.TextChoices):
+        RUNNING = "running", "Running"
+        SUCCEEDED = "succeeded", "Succeeded"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    test_run = models.ForeignKey("devices.TestRun", on_delete=models.PROTECT, related_name="analysis_runs")
+    config = models.ForeignKey(SectionModelConfig, on_delete=models.PROTECT, related_name="analysis_runs")
+    model_version = models.ForeignKey(ModelVersion, on_delete=models.PROTECT, related_name="analysis_runs")
+    threshold = models.FloatField(validators=[NonNegativeFiniteValidator()])
+    source_sample_rate_hz = models.FloatField(validators=[PositiveFiniteValidator()])
+    settings_snapshot = models.JSONField(validators=[JsonObjectValidator()])
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.RUNNING)
+    started_at = models.DateTimeField(default=timezone.now, editable=False)
+    finished_at = models.DateTimeField(null=True, blank=True, editable=False)
+    error_message = models.TextField(blank=True)
+
+    class Meta:
+        db_table = "analysis_runs"
+        ordering = ["-started_at", "-id"]
+        indexes = [models.Index(fields=["test_run", "-started_at"], name="analysis_runs_test_started_idx")]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(threshold__gte=0, threshold__lt=float("inf")), name="analysis_runs_threshold_finite"),
+            models.CheckConstraint(condition=models.Q(source_sample_rate_hz__gt=0, source_sample_rate_hz__lt=float("inf")), name="analysis_runs_rate_positive"),
+            models.CheckConstraint(
+                condition=Exact(
+                    models.Func("settings_snapshot", function="jsonb_typeof", output_field=models.CharField()),
+                    models.Value("object"),
+                ),
+                name="analysis_runs_snapshot_object",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(status="running", finished_at__isnull=True, error_message="")
+                    | models.Q(status="succeeded", finished_at__isnull=False, error_message="")
+                    | (models.Q(status="failed", finished_at__isnull=False) & ~models.Q(error_message=""))
+                ),
+                name="analysis_runs_status_consistent",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(finished_at__isnull=True) | models.Q(finished_at__gte=models.F("started_at")),
+                name="analysis_runs_time_order",
+            ),
+        ]
+
+
+class WindowResult(models.Model):
+    """One joint score over a half-open interval of original signal samples."""
+
+    class Status(models.TextChoices):
+        NORMAL = "normal", "Normal"
+        ANOMALY = "anomaly", "Anomaly"
+
+    analysis_run = models.ForeignKey(AnalysisRun, on_delete=models.CASCADE, related_name="windows")
+    start_sample = models.PositiveBigIntegerField()
+    end_sample = models.PositiveBigIntegerField()
+    score = models.FloatField(validators=[NonNegativeFiniteValidator()])
+    status = models.CharField(max_length=16, choices=Status.choices)
+
+    class Meta:
+        db_table = "window_results"
+        ordering = ["start_sample", "end_sample"]
+        constraints = [
+            models.UniqueConstraint(fields=["analysis_run", "start_sample", "end_sample"], name="window_results_bounds_unique"),
+            models.CheckConstraint(condition=models.Q(end_sample__gt=models.F("start_sample")), name="window_results_bounds_valid"),
+            models.CheckConstraint(condition=models.Q(score__gte=0, score__lt=float("inf")), name="window_results_score_finite"),
+            models.CheckConstraint(condition=models.Q(status__in=["normal", "anomaly"]), name="window_results_status_valid"),
+        ]
+
+    @property
+    def start_time_s(self) -> float:
+        return self.start_sample / self.analysis_run.source_sample_rate_hz
+
+    @property
+    def end_time_s(self) -> float:
+        return self.end_sample / self.analysis_run.source_sample_rate_hz

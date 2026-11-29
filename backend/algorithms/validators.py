@@ -62,3 +62,13 @@ class NonNegativeFiniteValidator:
             valid = False
         if not valid:
             raise ValidationError("Use a finite, non-negative number.")
+
+
+@deconstructible
+class PositiveFiniteValidator:
+    """Validate a strictly positive, finite sampling rate."""
+
+    def __call__(self, value):
+        NonNegativeFiniteValidator()(value)
+        if value == 0:
+            raise ValidationError("Use a number greater than zero.")

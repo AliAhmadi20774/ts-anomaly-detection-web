@@ -251,7 +251,50 @@ Currently LSTM-AE implements `ReconstructionRuntime.predict`. The model loads
 once; each batch follows its device and dtype. Only scalar scores are copied
 back to CPU. Source arrays and returned scores still occupy CPU memory;
 batching bounds inference tensor memory. The service neither changes source
-data nor persists results. An HTTP/UI entry is a later step.
+data nor persists results. Use `run_analysis` below for stored history.
+
+## Saving analysis history
+
+`run_analysis` is the synchronous application entry for execution with persistence:
+
+```python
+from algorithms.inference import run_analysis
+
+analysis = run_analysis(test_run_id, config_id)
+for window in analysis.windows.all():
+    print(window.start_time_s, window.end_time_s, window.score, window.status)
+```
+
+`AnalysisRun` identifies the test run, configuration and model version, with
+`running`, `succeeded` or `failed` status and execution timestamps. It stores the
+applied threshold and original source sampling rate independently of live settings.
+Its versioned `settings_snapshot` copies section bounds, model architecture/input
+specification/preprocessing, weights reference, ordered signal bindings, stride,
+batch size, algorithm-specific inference settings and scoring rule.
+
+`WindowResult` stores original sample bounds, the joint score and decision for
+each window. Times are derived from the analysis's saved rate, avoiding redundant
+time columns. Read historical settings from the saved fields/snapshot, rather
+than following mutable configuration or model metadata. Neither source arrays
+nor weights bytes are copied into the database.
+
+Call under autocommit, outside any caller-owned transaction. Configuration is
+read once and shared by the saved snapshot and execution. The running record
+commits before preprocessing/model loading; inference holds no transaction.
+Successful windows and the final status are committed atomically. Inference or
+storage errors roll back all windows, record a failed attempt and re-raise the
+exception. Invalid IDs or configuration fail before creating an attempt.
+
+Every invocation creates independent history, including repeated analysis of
+the same test/configuration. Referenced tests, configurations and model versions
+are protected from deletion; explicitly deleting an analysis removes its windows.
+Database constraints reject invalid bounds, non-finite scores/rates/thresholds,
+duplicate windows and inconsistent status/timestamp combinations.
+
+This step is synchronous. A killed process or database outage can leave a running
+record; background workers, interruption recovery and an HTTP/UI entry are later
+steps. Metadata snapshots preserve interpretation of existing results, without
+promising identical stochastic reconstructions on a later run.
 
 The inference service and its tests are permanent application code.
 `check_model_weights` is a temporary independent loading diagnostic;
