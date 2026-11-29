@@ -9,17 +9,19 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
-from django.db import transaction
+from django.db import connection, transaction
 from django.test import TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 import torch
 
 from algorithms.artifacts import register_weights
 from algorithms.batch import run_batch_analysis
-from algorithms.inference import _read_signals
+from algorithms.inference import _read_configuration
 from algorithms.loading import load_model
 from algorithms.model_cache import ModelCache, model_cache
 from algorithms.models import Algorithm, AnalysisRun, ModelVersion, SectionModelConfig, SectionModelInput, TestSection
 from algorithms.runtimes.lstm_ae import LSTMArchitecture, LSTMAutoencoder
+from algorithms.signal_data import SignalData
 from devices.models import DeviceRun, DeviceType, MeasurementBatch, SignalDefinition, SignalTrace, TestDefinition, TestRun
 
 
@@ -88,12 +90,22 @@ class BatchAnalysisTests(TransactionTestCase):
         progress = []
         caller = get_ident()
         model_busy = Lock()
+        snapshots = []
+        read_queries = []
+        load_signals = SignalData.load
 
-        def read_together(*args):
+        def prepare_together(*args):
             with lock:
                 readers.add(get_ident())
             barrier.wait(timeout=15)
-            return _read_signals(*args)
+            return _read_configuration(*args)
+
+        def read_once(requirements):
+            with CaptureQueriesContext(connection) as queries:
+                snapshot = load_signals(requirements)
+            snapshots.append(snapshot)
+            read_queries.extend(queries.captured_queries)
+            return snapshot
 
         def report(done, total):
             self.assertEqual(get_ident(), caller)
@@ -110,11 +122,16 @@ class BatchAnalysisTests(TransactionTestCase):
 
         self.runtime.predict = predict_without_reentry
 
-        with patch("algorithms.inference._read_signals", side_effect=read_together), patch(
+        with patch("algorithms.inference._read_configuration", side_effect=prepare_together), patch(
+            "algorithms.inference._read_signals", side_effect=AssertionError("Batch samples must not be read again."),
+        ), patch("algorithms.batch.SignalData.load", side_effect=read_once) as read, patch(
             "algorithms.inference.load_model", return_value=self.runtime,
         ) as load:
             result = self.execute(test_id=self.definition.pk, on_progress=report)
         self.assertEqual(len(readers), 2)
+        read.assert_called_once()
+        self.assertEqual(len(read_queries), 1)
+        self.assertEqual(len(snapshots[0].traces), 2)
         load.assert_called_once()
         self.assertEqual((result.succeeded, result.failed, result.skipped), (4, 0, 0))
         self.assertEqual(progress, [(index, 4) for index in range(5)])
@@ -123,6 +140,7 @@ class BatchAnalysisTests(TransactionTestCase):
         for item in result.items:
             analysis = AnalysisRun.objects.get(pk=item.analysis_run_id)
             self.assertEqual(list(analysis.windows.values_list("score", flat=True)), [2.5, 6.5, 12.5])
+            self.assertEqual(list(analysis.windows.values_list("start_sample", "end_sample")), [(0, 2), (1, 3), (2, 4)])
             self.assertEqual(analysis.windows.filter(status="anomaly").count(), 2 if analysis.threshold == 2.5 else 1)
 
     def test_all_tests_preserve_missing_and_unconfigured_tests_as_skips(self):
@@ -156,10 +174,13 @@ class BatchAnalysisTests(TransactionTestCase):
     def test_repeated_batches_reuse_loaded_model_but_create_new_history(self):
         with patch("algorithms.inference.load_model", return_value=self.runtime) as load:
             first = self.execute(test_id=self.definition.pk)
+            SignalTrace.objects.filter(test_run__in=self.runs).update(samples=[5, 6, 7, 8])
             second = self.execute(test_id=self.definition.pk)
         load.assert_called_once()
         self.assertEqual(AnalysisRun.objects.count(), 8)
         self.assertTrue({item.analysis_run_id for item in first.items}.isdisjoint(item.analysis_run_id for item in second.items))
+        for item in second.items:
+            self.assertEqual(list(AnalysisRun.objects.get(pk=item.analysis_run_id).windows.values_list("score", flat=True)), [30.5, 42.5, 56.5])
 
     def test_multiple_models_are_each_loaded_once(self):
         version = ModelVersion.objects.create(

@@ -311,8 +311,17 @@ result = run_batch_analysis(batch_id, test_id=test_definition_id, max_workers=8)
 ```
 
 `max_workers` is a configurable concurrency limit, not a measured optimal value.
-The executor bounds both active work and submitted futures. Threads overlap
-database reads, preprocessing and result writes. Python-only preprocessing still
+The executor bounds both active work and submitted futures. Before processing
+sections, `signal_data.py` loads the union of required test/signal pairs in one
+database query. Every section/model shares those immutable raw samples. Unselected
+tests/signals are not loaded, and a later batch execution reads fresh measurements.
+The snapshot is released when execution ends; it is not a process-global cache.
+Loading also refreshes the job heartbeat. Missing or invalid samples fail the
+affected analyses without being padded or substituted.
+
+This matches legacy's load-before-sections flow. The storage source is now
+PostgreSQL instead of DAT files; legacy's cross-serial window grouping is not
+implemented here. Threads overlap preprocessing and result writes. Python-only preprocessing still
 has the GIL; this implementation does not distribute Python computation across
 CPU processes. Inference continues to use each configuration's window batch size
 and the runtime's selected CPU/CUDA device. No precision or scoring rules change.

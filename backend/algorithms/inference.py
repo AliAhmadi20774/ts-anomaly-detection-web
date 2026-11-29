@@ -17,7 +17,8 @@ from algorithms.model_cache import LoadedModel, ModelCache, model_cache as share
 from algorithms.models import AnalysisRun, SectionModelConfig, WindowResult
 from algorithms.preprocessing import iter_preprocessed_windows
 from algorithms.runtimes.contracts import ReconstructionRuntime
-from devices.models import SignalTrace, TestRun
+from algorithms.signal_data import SignalData
+from devices.models import TestRun
 
 
 logger = logging.getLogger(__name__)
@@ -61,19 +62,9 @@ class AnalysisResult:
     windows: tuple[WindowScore, ...]
 
 
-def _read_signals(test_run: TestRun, signal_ids: tuple[UUID, ...]) -> list[list[float]]:
+def _read_signals(test_run: TestRun, signal_ids: tuple[UUID, ...]) -> tuple[tuple[float, ...], ...]:
     """Read explicitly bound signals in model feature order, independently of names."""
-    traces = SignalTrace.objects.filter(
-        test_run=test_run, signal_definition_id__in=signal_ids,
-    ).values_list("signal_definition_id", "samples")
-    signals = dict(traces)
-    missing = [str(signal_id) for signal_id in signal_ids if signal_id not in signals]
-    if missing:
-        raise ValueError(f"Missing measured signal(s): {', '.join(missing)}.")
-    columns = [signals[signal_id] for signal_id in signal_ids]
-    if not columns[0] or any(len(column) != len(columns[0]) for column in columns):
-        raise ValueError("Model input signals must be non-empty and have equal sample counts.")
-    return columns
+    return SignalData.load({test_run.pk: set(signal_ids)}).read(test_run.pk, signal_ids)
 
 
 def _read_configuration(test_run_id, config_id):
@@ -124,11 +115,13 @@ def analyze_test(test_run_id, config_id) -> AnalysisResult:
     return _analyze_prepared(*_read_configuration(test_run_id, config_id))
 
 
-def _analyze_prepared(test_run, config, bindings, *, model_cache: ModelCache | None = None) -> AnalysisResult:
+def _analyze_prepared(
+    test_run, config, bindings, *, model_cache: ModelCache | None = None, signal_data: SignalData | None = None,
+) -> AnalysisResult:
     """Execute the already-read settings; do not re-read mutable configuration."""
     try:
         signal_ids = tuple(binding.signal_id for binding in bindings)
-        columns = _read_signals(test_run, signal_ids)
+        columns = signal_data.read(test_run.pk, signal_ids) if signal_data is not None else _read_signals(test_run, signal_ids)
         version = config.model_version
         features = version.input_spec["features"]
         start_sample, end_sample = config.section.start_sample, config.section.end_sample
@@ -215,7 +208,10 @@ def _settings_snapshot(config, bindings) -> dict:
     })
 
 
-def run_analysis(test_run_id, config_id, *, model_cache: ModelCache = shared_model_cache, batch_task_id=None) -> AnalysisRun:
+def run_analysis(
+    test_run_id, config_id, *, model_cache: ModelCache = shared_model_cache, batch_task_id=None,
+    signal_data: SignalData | None = None,
+) -> AnalysisRun:
     """Execute and persist one analysis attempt using a single settings snapshot.
 
     Call under autocommit, outside request/caller-owned transactions. The running
@@ -225,7 +221,8 @@ def run_analysis(test_run_id, config_id, *, model_cache: ModelCache = shared_mod
     Invalid IDs/configuration create no attempt and keep their validation errors.
 
     Loaded weights are reused across calls in this process. Each analysis still
-    reads and saves its own configuration, threshold, data and window results.
+    reads and saves its own configuration, threshold and window results. A batch
+    supplies one shared signal snapshot; standalone calls read current samples.
 
     Repeated calls create independent history. A process killed before completion
     can leave a running record; worker recovery is outside this synchronous step.
@@ -242,7 +239,7 @@ def run_analysis(test_run_id, config_id, *, model_cache: ModelCache = shared_mod
     analysis.full_clean()
     analysis.save(force_insert=True)
     try:
-        result = _analyze_prepared(test_run, config, bindings, model_cache=model_cache)
+        result = _analyze_prepared(test_run, config, bindings, model_cache=model_cache, signal_data=signal_data)
         with transaction.atomic():
             WindowResult.objects.bulk_create([
                 WindowResult(

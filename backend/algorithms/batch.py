@@ -13,7 +13,8 @@ from django.db import close_old_connections, connections, transaction
 
 from algorithms.inference import AnalysisExecutionError, run_analysis
 from algorithms.model_cache import ModelCache, model_cache as shared_model_cache
-from algorithms.models import BatchAnalysisTask, SectionModelConfig
+from algorithms.models import BatchAnalysisTask, SectionModelConfig, SectionModelInput
+from algorithms.signal_data import SignalData
 from devices.models import DeviceRun, MeasurementBatch, TestDefinition, TestRun
 
 
@@ -94,8 +95,26 @@ def _plan(batch: MeasurementBatch, test_id: UUID | str | None) -> list[BatchAnal
     return items
 
 
-def _execute(item: BatchAnalysisItem, model_cache: ModelCache) -> BatchAnalysisItem:
-    """Own this thread's DB connections and pass only record IDs to inference."""
+def _load_signal_data(items: list[BatchAnalysisItem]) -> SignalData:
+    """Snapshot the union of required inputs once, before processing sections."""
+    try:
+        close_old_connections()
+        pending = [item for item in items if item.status == "pending"]
+        inputs = defaultdict(set)
+        for config_id, signal_id in SectionModelInput.objects.filter(
+            config_id__in={item.config_id for item in pending},
+        ).values_list("config_id", "signal_id"):
+            inputs[config_id].add(signal_id)
+        requirements = defaultdict(set)
+        for item in pending:
+            requirements[item.test_run_id].update(inputs[item.config_id])
+        return SignalData.load(requirements)
+    finally:
+        connections.close_all()
+
+
+def _execute(item: BatchAnalysisItem, model_cache: ModelCache, signal_data: SignalData) -> BatchAnalysisItem:
+    """Own thread-local DB connections; reuse the batch's measured samples."""
     try:
         close_old_connections()
         if item.batch_task_id is not None:
@@ -104,7 +123,10 @@ def _execute(item: BatchAnalysisItem, model_cache: ModelCache) -> BatchAnalysisI
             ).update(status="running")
             if not claimed:
                 return replace(item, status="failed", error_message="This batch task is no longer active.")
-        analysis = run_analysis(item.test_run_id, item.config_id, model_cache=model_cache, batch_task_id=item.batch_task_id)
+        analysis = run_analysis(
+            item.test_run_id, item.config_id, model_cache=model_cache,
+            batch_task_id=item.batch_task_id, signal_data=signal_data,
+        )
         return replace(item, analysis_run_id=analysis.pk, status="succeeded")
     except AnalysisExecutionError as error:
         return replace(item, analysis_run_id=error.analysis_run_id, status="failed", error_message="Analysis execution failed.")
@@ -125,7 +147,8 @@ def run_batch_analysis(
     """Analyze one test definition, or all tests, across every serial in a batch.
 
     Every named section configuration is included. Work and queued futures are
-    bounded by max_workers. Workers overlap data reads, preprocessing and result
+    bounded by max_workers. Required signals are read once before any section;
+    workers share that immutable snapshot, overlapping preprocessing and result
     writes; each model's predict calls are synchronized and still process window
     batches on its selected device. Threads share one cache, without duplicating
     GPU models in separate processes. Python-only preprocessing is subject to
@@ -168,13 +191,17 @@ def execute_batch_plan(
     if worker_count == 0:
         return BatchAnalysisResult(batch_id, tuple(items))
     with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="batch-analysis") as executor:
+        loading = executor.submit(_load_signal_data, items)
+        while not wait([loading], timeout=5)[0]:
+            progress()  # Loading large batches must also keep the job lease alive.
+        signal_data = loading.result()
         pending = {}
 
         def submit_next():
             job = next(jobs, None)
             if job is not None:
                 index, item = job
-                pending[executor.submit(_execute, item, model_cache)] = index
+                pending[executor.submit(_execute, item, model_cache, signal_data)] = index
 
         for _ in range(worker_count):
             submit_next()
