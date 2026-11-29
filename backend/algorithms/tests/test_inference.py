@@ -78,7 +78,7 @@ class TestInferenceTests(TestCase):
         )
         self.config = SectionModelConfig.objects.create(
             section=self.section, name="Joint analysis", model_version=self.version,
-            threshold=0.35, stride=1, batch_size=2, inference_params={"reconstruction_repeats": 3},
+            threshold=0.35, critical_threshold=0.35, stride=1, batch_size=2, inference_params={"reconstruction_repeats": 3},
         )
         for feature in self.version.input_spec["features"]:
             SectionModelInput.objects.create(
@@ -87,6 +87,8 @@ class TestInferenceTests(TestCase):
             )
 
     def analyze(self, **options):
+        if "threshold" in options and "critical_threshold" not in options:
+            self.config.critical_threshold = options["threshold"]
         for name, value in options.items():
             if name in ("start_sample", "end_sample"):
                 setattr(self.section, name, value)
@@ -304,7 +306,7 @@ class TestInferenceTests(TestCase):
         second = TestSection.objects.create(test=self.definition, name="Section 2", position=1, start_sample=2, end_sample=6)
         config = SectionModelConfig.objects.create(
             section=second, name="Another analysis", model_version=self.version,
-            threshold=2000, stride=2, batch_size=1, inference_params={"reconstruction_repeats": 1},
+            threshold=2000, critical_threshold=2000, stride=2, batch_size=1, inference_params={"reconstruction_repeats": 1},
         )
         for binding in self.config.inputs.all():
             SectionModelInput.objects.create(config=config, feature_name=binding.feature_name, signal=binding.signal)
@@ -322,7 +324,7 @@ class TestInferenceTests(TestCase):
     def test_mid_inference_edits_do_not_change_the_active_settings_snapshot(self):
         def load_and_edit(version):
             SectionModelConfig.objects.filter(pk=self.config.pk).update(
-                threshold=2000, inference_params={"reconstruction_repeats": 1},
+                threshold=2000, critical_threshold=2000, inference_params={"reconstruction_repeats": 1},
             )
             TestSection.objects.filter(pk=self.section.pk).update(start_sample=2)
             return self.runtime

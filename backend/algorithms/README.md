@@ -216,7 +216,7 @@ serials. The device is inherited from `TestDefinition.device_type`.
 | Model | Purpose |
 | --- | --- |
 | `TestSection` | Named, ordered interval `[start_sample, end_sample)` in original samples. |
-| `SectionModelConfig` | Named selection of a model version, threshold, stride, batch size and algorithm-specific inference settings for that section. |
+| `SectionModelConfig` | Named selection of a model version, two thresholds, stride, batch size and algorithm-specific inference settings for that section. |
 | `SectionModelInput` | Explicit mapping from a model feature to a `SignalDefinition` belonging to the same test. |
 
 Sections may overlap or leave gaps. A section may have several configurations,
@@ -240,6 +240,26 @@ Use `full_clean()` before saving configuration objects. SQL constraints enforce
 local invariants such as valid bounds, unique names/features and finite,
 non-negative thresholds. Cross-table rules and complete input coverage are
 also validated by the analysis service before loading weights.
+
+## Dual thresholds
+
+Each `SectionModelConfig` requires explicit finite, non-negative `threshold`
+(lower) and `critical_threshold` (upper), with upper >= lower. Neither has a
+hard-coded default. For each window:
+
+- score <= lower: normal;
+- lower < score <= upper: warning (yellow);
+- score > upper: critical (red).
+
+Warning and critical both retain the binary `anomaly` decision, matching legacy's
+lower-threshold decision rule. Each `AnalysisRun` saves both thresholds. Window
+API results expose `severity`; reports return warning/critical ranges separately.
+Critical regions take precedence where warning regions overlap them.
+
+Migration 0013 sets existing configurations' upper threshold equal to their lower
+threshold, preserving their decisions until a different upper value is configured.
+Old analyses retain a NULL upper threshold and their original anomaly decision;
+reports do not infer historical severity from today's configuration.
 
 ## Analyzing a stored test
 
@@ -395,7 +415,7 @@ The **Anomaly detection** action opens `/serial-batches/{batchId}/analysis`, a
 full-page workspace for one test or all tests. The dashboard follows legacy's
 serial status, coverage, per-test highlights, search and severity sorting. A
 separate serial-report route displays test tabs and the original signal with
-vertical section names, boundaries and anomaly intervals. Serial summaries
+section names, boundaries and anomaly intervals. Serial summaries
 cover the complete job, independently of pagination.
 Anomalies take precedence; a serial is normal only when every task has scored
 windows. Otherwise its decision remains undecided. The All sections tab retains
@@ -419,7 +439,8 @@ Reports retain the legacy coverage/highlights and decision logic within the curr
 application UI. The report uses the same signal chart as serial details, with full
 samples cached per test and saved section/anomaly overlays. Zoom, pan, signal toggles,
 measurements, drawing and screenshots share that chart's implementation. There is
-no separate legacy chart, standalone HTML or second severity threshold.
+no separate legacy chart or standalone HTML. Test switching uses the same compact
+menu at the left of the chart in serial details and anomaly reports.
 
 `BatchAnalysisRun` records scope, requesting user, worker limit, timestamps and
 lease. `BatchAnalysisTask` saves ordered planned rows and their display labels.

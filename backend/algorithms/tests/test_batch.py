@@ -66,7 +66,7 @@ class BatchAnalysisTests(TransactionTestCase):
                 test=self.definition, name=f"Section {index + 1}", position=index, start_sample=0, end_sample=4,
             )
             config = SectionModelConfig.objects.create(
-                section=section, model_version=self.version, name="Current", threshold=threshold,
+                section=section, model_version=self.version, name="Current", threshold=threshold, critical_threshold=threshold,
                 stride=1, batch_size=2, inference_params={"reconstruction_repeats": 2},
             )
             SectionModelInput.objects.create(config=config, feature_name="current_a", signal=signal)

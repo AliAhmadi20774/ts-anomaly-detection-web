@@ -5,6 +5,7 @@ import type { BatchTestRun } from '@/services/measurementBatches';
 import { completeExcel } from '@/utils/resultExcel';
 import { downloadFile, type TestReport } from '@/utils/testReport';
 import { showPdfReport } from '@/utils/testPdf';
+import TestSelector from '@/components/SignalChart/TestSelector';
 import '@/components/SignalChart/style.css';
 const SignalChart = lazy(() => import('@/components/SignalChart'));
 
@@ -39,13 +40,8 @@ export default function SerialActions({ testName, testId, tests, disabled, loadR
     } finally { if (request === graphRequest.current) setGraphLoading(false); }
   };
   const graphTestName = tests.find((test) => test.id === graphTestId)?.test_name ?? testName;
-  const testSelector = tests.length > 1 ? <Dropdown trigger={['click']} getPopupContainer={(trigger) => trigger.parentElement!}
-    menu={{ selectedKeys: [graphTestId], items: tests.map((test) => ({ key: test.id, label: test.test_name })),
-      onClick: ({ key }) => { if (key !== graphTestId) void plot(key); } }}>
-    <button type="button" className="signal-test-selector" aria-label="Change test">
-      <span className="signal-test-name">{graphTestName}</span><DownOutlined aria-hidden="true" />
-    </button>
-  </Dropdown> : <span className="signal-test-name">{graphTestName}</span>;
+  const testSelector = <TestSelector tests={tests.map((test) => ({ id: test.id, name: test.test_name }))}
+    value={graphTestId} onChange={(id) => void plot(id)} />;
 
   const exportReport = async (kind: 'excel' | 'pdf', all = false) => {
     // Open synchronously from the click so popup blockers allow PDF previews.

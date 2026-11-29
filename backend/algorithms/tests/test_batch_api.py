@@ -54,7 +54,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         )
         section = TestSection.objects.create(test=self.test, name="Start", position=0, start_sample=0, end_sample=4)
         self.config = SectionModelConfig.objects.create(
-            section=section, model_version=version, name="Current", threshold=2.5,
+            section=section, model_version=version, name="Current", threshold=2.5, critical_threshold=2.5,
             stride=1, batch_size=2, inference_params={"reconstruction_repeats": 2},
         )
         SectionModelInput.objects.create(config=self.config, feature_name="current_a", signal=self.signal)
@@ -139,7 +139,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
     def test_paginated_items_expose_saved_thresholds_and_no_private_metadata(self):
         job = self.create_job()
         self.execute()
-        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100)
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
         url = reverse("batch-analysis-run-items", args=[job.pk])
         first = self.client.get(url, {"page_size": 2})
         second = self.client.get(url, {"page_size": 2, "page": 2})
@@ -211,7 +211,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(AnalysisRun.objects.count(), 2)
 
     def test_normal_filter_includes_successful_normal_tests_but_not_skips(self):
-        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100)
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
         job = self.create_job()
         self.execute()
         normal = self.client.get(reverse("batch-analysis-run-items", args=[job.pk]), {"decision": "normal"})
@@ -263,7 +263,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertNotIn("Private", str(response.data))
 
     def test_serial_summary_counts_whole_serials_and_filters_without_hiding_missing_work(self):
-        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100)
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
         job = self.create_job()
         self.execute()
         url = reverse("batch-analysis-run-serials", args=[job.pk])
@@ -288,7 +288,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
     def test_report_uses_saved_bindings_bounds_thresholds_and_all_anomaly_intervals(self):
         job = self.create_job()
         self.execute()
-        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100)
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
         self.config.inputs.all().delete()
         DeviceRun.objects.filter(pk=self.runs[0].device_run_id).update(serial_number="Renamed")
         with patch("algorithms.services.inference.load_model") as load:
@@ -309,6 +309,18 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         serials = self.client.get(reverse("batch-analysis-run-serials", args=[job.pk])).data
         self.assertEqual(serials["summary"]["anomaly"], 2)
         self.assertEqual(serials["results"][0]["serial_number"], "SN-001")
+
+    def test_report_separates_warning_and_critical_ranges_using_saved_thresholds(self):
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(critical_threshold=6.5)
+        job = self.create_job(self.test.pk)
+        self.execute()
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(critical_threshold=100)
+        response = self.client.get(reverse("batch-analysis-run-report", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
+        section = response.data["tests"][0]["sections"][0]
+        self.assertEqual((section["threshold"], section["critical_threshold"]), (2.5, 6.5))
+        self.assertEqual(section["warning_ranges"], [[0.001, 0.003]])
+        self.assertEqual(section["critical_ranges"], [[0.002, 0.004]])
+        self.assertEqual(section["anomaly_ranges"], [[0.001, 0.004]])
 
     def test_report_requires_raw_signal_and_window_permissions_and_scopes_serial_to_job(self):
         job = self.create_job(self.test.pk)
@@ -352,7 +364,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
     def test_dashboard_counts_sections_once_when_multiple_models_evaluate_the_same_section(self):
         config = SectionModelConfig.objects.create(
             section=self.config.section, model_version=self.config.model_version, name="Comparison",
-            threshold=2.5, stride=1, batch_size=2, inference_params={"reconstruction_repeats": 2},
+            threshold=2.5, critical_threshold=2.5, stride=1, batch_size=2, inference_params={"reconstruction_repeats": 2},
         )
         SectionModelInput.objects.create(config=config, feature_name="current_a", signal=self.signal)
         job = self.create_job(self.test.pk)

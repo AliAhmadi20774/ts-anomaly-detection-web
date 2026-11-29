@@ -59,6 +59,7 @@ class AnalysisResult:
     batch_size: int
     inference_params: dict
     threshold: float
+    critical_threshold: float
     windows: tuple[WindowScore, ...]
 
 
@@ -171,7 +172,8 @@ def _analyze_prepared(
             test_run_id=test_run.pk, config_id=config.pk, section_id=config.section_id,
             model_version_id=version.pk, features=tuple(features), signal_ids=signal_ids,
             source_sample_rate_hz=test_run.sample_rate_hz, stride=stride, batch_size=batch_size,
-            inference_params=dict(config.inference_params), threshold=threshold, windows=tuple(results),
+            inference_params=dict(config.inference_params), threshold=threshold,
+            critical_threshold=config.critical_threshold, windows=tuple(results),
         )
     except ValueError as error:
         raise ValidationError(str(error)) from error
@@ -233,7 +235,8 @@ def run_analysis(
     analysis = AnalysisRun(
         batch_task_id=batch_task_id,
         test_run=test_run, config=config, model_version=config.model_version,
-        threshold=config.threshold, source_sample_rate_hz=test_run.sample_rate_hz,
+        threshold=config.threshold, critical_threshold=config.critical_threshold,
+        source_sample_rate_hz=test_run.sample_rate_hz,
         settings_snapshot=_settings_snapshot(config, bindings),
     )
     analysis.full_clean()

@@ -38,12 +38,8 @@
 .serial-analysis-report-content { min-width: 0; background: #fff; border: 1px solid #e6ebf2; border-radius: 12px; overflow: hidden; }
 .serial-analysis-report-content > .ant-alert { margin: 16px; }
 .serial-analysis-report-content > .ant-spin { display: block; margin: 64px auto; }
-.serial-analysis-report-tabs { display: flex; flex-wrap: wrap; gap: 16px; padding: 0 20px; border-bottom: 1px solid #eef1f5; }
-.serial-analysis-report-tabs button { padding: 14px 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #667085; font: inherit; cursor: pointer; }
-.serial-analysis-report-tabs button[aria-selected="true"] { border-bottom-color: #1677ff; color: #1677ff; }
-.serial-analysis-report-tabs button:focus-visible { outline: 2px solid #1677ff; outline-offset: 2px; }
-.serial-analysis-report-content [role="tabpanel"] > .ant-alert { margin: 12px 16px 0; }
-.anomaly-report-plot { height: max(500px, calc(100dvh - 190px)); width: 100%; }
+.serial-analysis-report-content section > .ant-alert { margin: 12px 16px 0; }
+.anomaly-report-plot { height: max(500px, calc(100dvh - 150px)); width: 100%; }
 .serial-analysis-no-data { margin: 24px; padding: 24px; background: #fafafa; border: 1px solid #eef1f5; border-radius: 8px; color: #667085; line-height: 1.8; }
 .serial-analysis-no-data h2 { margin-top: 0; color: #344054; font-size: 16px; }
 .serial-analysis-no-data p { margin-bottom: 0; }
@@ -59,6 +55,5 @@
   .batch-analysis-page-header h1, .serial-analysis-report-header h1 { font-size: 20px; }
   .batch-analysis-page .analysis-workspace { padding: 12px; }
   .batch-report-controls > .ant-select { flex: 1; min-width: 125px; }
-  .serial-analysis-report-tabs { padding: 0 16px; }
-  .anomaly-report-plot { height: max(500px, calc(100dvh - 210px)); }
+  .anomaly-report-plot { height: max(500px, calc(100dvh - 170px)); }
 }

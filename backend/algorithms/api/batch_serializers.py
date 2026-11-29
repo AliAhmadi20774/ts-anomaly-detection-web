@@ -36,6 +36,7 @@ class BatchAnalysisRunSerializer(serializers.ModelSerializer):
 class BatchAnalysisTaskSerializer(serializers.ModelSerializer):
     analysis_id = serializers.UUIDField(source="analysis.id", read_only=True, default=None)
     threshold = serializers.FloatField(source="analysis.threshold", read_only=True, default=None)
+    critical_threshold = serializers.FloatField(source="analysis.critical_threshold", read_only=True, default=None)
     window_count = serializers.IntegerField(read_only=True)
     anomaly_count = serializers.IntegerField(read_only=True)
     decision = serializers.SerializerMethodField()
@@ -43,7 +44,7 @@ class BatchAnalysisTaskSerializer(serializers.ModelSerializer):
     class Meta:
         model = BatchAnalysisTask
         fields = ("id", "device_run", "serial_number", "test_name", "section_name", "config_name", "status",
-                  "analysis_id", "threshold", "window_count", "anomaly_count", "decision", "error_message")
+                  "analysis_id", "threshold", "critical_threshold", "window_count", "anomaly_count", "decision", "error_message")
         read_only_fields = fields
 
     def get_decision(self, instance):

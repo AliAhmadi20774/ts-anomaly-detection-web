@@ -20,6 +20,8 @@ export interface SignalSection {
   startTime: number;
   endTime: number;
   anomalyRanges: [number, number][];
+  warningRanges?: [number, number][];
+  criticalRanges?: [number, number][];
 }
 
 const colors = ['#1677ff', '#d97706', '#0f9d83', '#a855f7', '#e54865', '#0891b2', '#64748b', '#8b6f00'];
@@ -171,7 +173,15 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
             label: { show: true, position: 'insideTop', color: '#667085', fontSize: 11 } },
           { xAxis: section.endTime },
         ]);
-        for (const [start, end] of section.anomalyRanges) regions.push([
+      }
+      // Draw warnings first so critical regions remain visible where sections overlap.
+      for (const section of sections ?? []) {
+        for (const [start, end] of section.warningRanges ?? []) regions.push([
+          { xAxis: start, itemStyle: { color: 'rgba(250,173,20,0.22)' } }, { xAxis: end },
+        ]);
+      }
+      for (const section of sections ?? []) {
+        for (const [start, end] of section.criticalRanges ?? section.anomalyRanges) regions.push([
           { xAxis: start, itemStyle: { color: 'rgba(239,68,68,0.14)' } }, { xAxis: end },
         ]);
       }

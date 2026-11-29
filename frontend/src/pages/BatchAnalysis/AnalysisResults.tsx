@@ -1,6 +1,6 @@
 import { Alert, Button, Select, Spin, Table, Tag } from 'antd';
 import { useEffect, useState } from 'react';
-import { type AnalysisDetail, analyses, type WindowDecision, type WindowResult } from '@/services/analyses';
+import { type AnalysisDetail, analyses, type WindowDecision, type WindowResult, type WindowSeverity } from '@/services/analyses';
 
 const analysisStatus = { running: 'Running', succeeded: 'Completed', failed: 'Failed' };
 const number = (value: number) => value.toString();
@@ -71,7 +71,8 @@ export default function AnalysisResults({ id, canViewWindows }: {
       <div className="analysis-summary">
         <span>Windows <strong>{detail.window_count}</strong></span>
         <span>Anomalies <strong className={detail.anomaly_count > 0 ? 'has-anomalies' : undefined}>{detail.anomaly_count}</strong></span>
-        <span>Threshold <strong>{number(detail.threshold)}</strong></span>
+        <span>Threshold 1 <strong>{number(detail.threshold)}</strong></span>
+        {detail.critical_threshold != null && <span>Threshold 2 <strong>{number(detail.critical_threshold)}</strong></span>}
       </div>
       {canViewWindows && <>
         <Select<WindowDecision | 'all'> aria-label="Window filter" className="analysis-window-filter" size="small" value={decision ?? 'all'}
@@ -86,8 +87,12 @@ export default function AnalysisResults({ id, canViewWindows }: {
             { title: 'Start (s)', dataIndex: 'start_time_s', render: time },
             { title: 'End (s)', dataIndex: 'end_time_s', render: time },
             { title: 'Score', dataIndex: 'score', render: number },
-            { title: 'Result', dataIndex: 'status', render: (value: WindowDecision) =>
-              <Tag color={value === 'anomaly' ? 'error' : 'success'}>{value === 'anomaly' ? 'Anomaly' : 'Normal'}</Tag> },
+            { title: 'Result', render: (_, window: WindowResult) => {
+              const severity: WindowSeverity = window.severity ?? window.status;
+              return <Tag color={severity === 'normal' ? 'success' : severity === 'warning' ? 'warning' : 'error'}>
+                {{ normal: 'Normal', warning: 'Warning', critical: 'Critical', anomaly: 'Anomaly' }[severity]}
+              </Tag>;
+            } },
           ]} />
       </>}
     </>}

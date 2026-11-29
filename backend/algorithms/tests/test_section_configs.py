@@ -29,7 +29,7 @@ class SectionConfigurationTests(TestCase):
     def make_config(self, **overrides):
         return SectionModelConfig(**{
             "section": self.section, "name": "Current analysis", "model_version": self.version,
-            "threshold": 0.35, "stride": 25, "batch_size": 100,
+            "threshold": 0.35, "critical_threshold": 0.6, "stride": 25, "batch_size": 100,
             "inference_params": {"reconstruction_repeats": 10}, **overrides,
         })
 
@@ -58,7 +58,7 @@ class SectionConfigurationTests(TestCase):
                     section.save()
 
     def test_threshold_and_execution_sizes_have_no_defaults(self):
-        for name in ("threshold", "stride", "batch_size", "inference_params"):
+        for name in ("threshold", "critical_threshold", "stride", "batch_size", "inference_params"):
             self.assertFalse(SectionModelConfig._meta.get_field(name).has_default())
             with self.subTest(field=name), self.assertRaises(ValidationError):
                 self.make_config(**{name: None}).full_clean()
@@ -66,7 +66,8 @@ class SectionConfigurationTests(TestCase):
     def test_invalid_thresholds_and_sizes_are_rejected_by_validation_and_database(self):
         for overrides in (
             {"threshold": -1}, {"threshold": float("inf")}, {"threshold": float("-inf")},
-            {"threshold": float("nan")}, {"stride": 0}, {"batch_size": 0}, {"name": " "},
+            {"threshold": float("nan")}, {"critical_threshold": -1}, {"critical_threshold": 0.2},
+            {"critical_threshold": float("inf")}, {"critical_threshold": float("nan")}, {"stride": 0}, {"batch_size": 0}, {"name": " "},
             {"inference_params": []}, {"inference_params": "invalid"},
         ):
             with self.subTest(overrides=overrides):

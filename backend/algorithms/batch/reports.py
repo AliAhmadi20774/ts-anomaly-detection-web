@@ -80,15 +80,25 @@ def _signal_points(samples, rate, limit=12000):
     return [[index / rate, samples[index]] for index in sorted(indices)]
 
 
+def _append_range(ranges, start, end):
+    if ranges and start <= ranges[-1][1]:
+        ranges[-1][1] = max(ranges[-1][1], end)
+    else:
+        ranges.append([start, end])
+
+
 def _section_report(task):
     analysis = getattr(task, "analysis", None)
     result = {
         "id": str(task.pk), "analysis_id": str(analysis.pk) if analysis else None,
         "name": task.section_name, "config_name": task.config_name, "status": task.status,
         "threshold": analysis.threshold if analysis else None,
+        "critical_threshold": analysis.critical_threshold if analysis else None,
         "start_time_s": None, "end_time_s": None, "model": None,
         "window_count": 0, "anomaly_count": 0, "max_score": None,
-        "anomaly_ranges": [], "decision": "unassessed",
+        "anomaly_ranges": [], "warning_ranges": [],
+        "critical_ranges": [] if analysis and analysis.critical_threshold is not None else None,
+        "decision": "unassessed",
     }
     if analysis is None:
         return result
@@ -110,10 +120,10 @@ def _section_report(task):
         if status == "anomaly":
             result["anomaly_count"] += 1
             start, end = start / rate, end / rate
-            if ranges and start <= ranges[-1][1]:
-                ranges[-1][1] = max(ranges[-1][1], end)
-            else:
-                ranges.append([start, end])
+            _append_range(ranges, start, end)
+            if analysis.critical_threshold is not None:
+                severity = "critical_ranges" if score > analysis.critical_threshold else "warning_ranges"
+                _append_range(result[severity], start, end)
     if result["window_count"]:
         result["decision"] = "anomaly" if result["anomaly_count"] else "normal"
     return result

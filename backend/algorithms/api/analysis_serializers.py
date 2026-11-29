@@ -17,7 +17,7 @@ class AnalysisRunDetailSerializer(serializers.ModelSerializer):
         model = AnalysisRun
         fields = (
             "id", "test_run", "config", "config_name", "section_name", "model_version", "status", "started_at", "finished_at",
-            "threshold", "source_sample_rate_hz", "window_count", "anomaly_count", "error_message", "settings_snapshot",
+            "threshold", "critical_threshold", "source_sample_rate_hz", "window_count", "anomaly_count", "error_message", "settings_snapshot",
         )
         read_only_fields = fields
 
@@ -34,10 +34,11 @@ class AnalysisRunDetailSerializer(serializers.ModelSerializer):
 class WindowResultSerializer(serializers.ModelSerializer):
     start_time_s = serializers.FloatField(read_only=True)
     end_time_s = serializers.FloatField(read_only=True)
+    severity = serializers.CharField(read_only=True)
 
     class Meta:
         model = WindowResult
-        fields = ("id", "start_sample", "end_sample", "start_time_s", "end_time_s", "score", "status")
+        fields = ("id", "start_sample", "end_sample", "start_time_s", "end_time_s", "score", "status", "severity")
         read_only_fields = fields
 
 

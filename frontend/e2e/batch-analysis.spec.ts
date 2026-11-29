@@ -46,7 +46,7 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
         test_name: index >= 43 ? 'Other test' : 'Current test', section_name: index >= 43 ? '' : 'Start', config_name: 'Current',
         status: index === 43 ? 'missing_test' : index === 44 ? 'unconfigured' : !complete && index >= 10 ? 'pending' : 'succeeded',
         analysis_id: index < 43 && (complete || index < 10) ? `analysis-${index}` : null,
-        threshold: index < 43 ? 0.35 : null, window_count: index < 43 ? 39 : 0, anomaly_count: index === 0 ? 3 : 0,
+        threshold: index < 43 ? 0.35 : null, critical_threshold: index < 43 ? 0.45 : null, window_count: index < 43 ? 39 : 0, anomaly_count: index === 0 ? 3 : 0,
         decision: index >= 43 || (!complete && index >= 10) ? 'unassessed' : index === 0 ? 'anomaly' : 'normal', error_message: '',
       })).filter((item) => (!url.searchParams.get('decision') || item.decision === url.searchParams.get('decision'))
         && (!url.searchParams.get('search') || item.serial_number.includes(url.searchParams.get('search')!)));
@@ -69,16 +69,17 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
         signals: [{ id: 'signal', name: 'current_a', sample_count: 1000, error_message: '',
           points: Array.from({ length: 500 }, (_, index) => [index / 500, 1 + Math.sin(index / 20) * 0.5]) }],
         sections: [{ id: 'item-0', analysis_id: 'analysis-0', name: 'Start', config_name: 'Current', status: 'succeeded',
-          decision: second ? 'normal' : 'anomaly', threshold: 0.35, start_time_s: 0, end_time_s: 1, model: { algorithm_key: 'lstm_ae', version: 1 },
+          decision: second ? 'normal' : 'anomaly', threshold: 0.35, critical_threshold: 0.45, start_time_s: 0, end_time_s: 1, model: { algorithm_key: 'lstm_ae', version: 1 },
           window_count: 39, anomaly_count: second ? 0 : 3, max_score: second ? 0.2 : 0.5,
-          anomaly_ranges: second ? [] : [[0.2, 0.4]] }],
+          anomaly_ranges: second ? [] : [[0.2, 0.4]], warning_ranges: second ? [] : [[0.2, 0.3]], critical_ranges: second ? [] : [[0.3, 0.4]] }],
       }, { test_id: 'test-two', test_run: 'other-run', test_name: 'Other test', sample_rate_hz: null, signals: [], sections: [{ id: 'item-44', name: '',
-        config_name: '', analysis_id: null, status: 'unconfigured', decision: 'unassessed', threshold: null, start_time_s: null,
-        end_time_s: null, model: null, window_count: 0, anomaly_count: 0, max_score: null, anomaly_ranges: [] }] }] });
+        config_name: '', analysis_id: null, status: 'unconfigured', decision: 'unassessed', threshold: null, critical_threshold: null, start_time_s: null,
+        end_time_s: null, model: null, window_count: 0, anomaly_count: 0, max_score: null, anomaly_ranges: [], warning_ranges: [], critical_ranges: null }] }] });
     }
-    if (/\/analysis-runs\/analysis-\d+\/windows\/$/.test(path)) return respond(paged([{ id: 1, start_time_s: 0, end_time_s: 0.05, score: 0.5, status: 'anomaly' }]));
+    if (/\/analysis-runs\/analysis-\d+\/windows\/$/.test(path)) return respond(paged([{ id: 1, start_time_s: 0, end_time_s: 0.05, score: 0.4, status: 'anomaly', severity: 'warning' },
+      { id: 2, start_time_s: 0.05, end_time_s: 0.1, score: 0.5, status: 'anomaly', severity: 'critical' }]));
     if (/\/analysis-runs\/analysis-\d+\/$/.test(path)) return respond({ id: 'analysis-0', config_name: 'Current', section_name: 'Start', status: 'succeeded',
-      threshold: 0.35, window_count: 39, anomaly_count: 3, settings_snapshot: { model: { algorithm_key: 'lstm_ae', version: 1 }, inputs: [{ signal_name: 'current_a' }] } });
+      threshold: 0.35, critical_threshold: 0.45, window_count: 39, anomaly_count: 3, settings_snapshot: { model: { algorithm_key: 'lstm_ae', version: 1 }, inputs: [{ signal_name: 'current_a' }] } });
     return respond({}, 404);
   });
   return { requests, posts, release, finish: () => { complete = true; }, setRoles: (permissions: string[]) => { roles = permissions; } };
@@ -125,7 +126,11 @@ test('runs all tests once, polls progress, reopens history and reviews filtered 
   await expect.poll(() => api.requests.some((url) => url.includes('decision=anomaly'))).toBe(true);
   await expect(drawer.getByRole('row').filter({ hasText: 'SN-001' })).toHaveCount(1);
   await drawer.getByRole('button', { name: 'Expand row', exact: true }).click();
-  await expect(drawer.getByRole('region', { name: 'Analysis results', exact: true })).toBeVisible();
+  const sectionResults = drawer.getByRole('region', { name: 'Analysis results', exact: true });
+  await expect(sectionResults).toBeVisible();
+  await expect(sectionResults.getByText('Threshold 2', { exact: false })).toContainText('0.45');
+  await expect(sectionResults.getByText('Warning', { exact: true })).toBeVisible();
+  await expect(sectionResults.getByText('Critical', { exact: true })).toBeVisible();
   await expect(drawer.getByText('Start · Current', { exact: true })).toBeVisible();
   await drawer.getByRole('button', { name: 'Collapse row', exact: true }).click();
   await drawer.getByRole('combobox', { name: 'Batch result filter' }).click();
@@ -208,6 +213,17 @@ test('shows saved report fields with the shared chart and existing mouse control
   await expect(report.getByText(/Serial Number: SN-001/)).toBeVisible({ timeout: 30_000 });
   const chart = report.getByRole('img', { name: 'Signal chart', exact: true });
   await expect(chart.locator('canvas')).toBeVisible();
+  await expect(report.getByRole('button', { name: 'Change test', exact: true })).toBeVisible();
+  await expect(report.getByRole('tablist')).toHaveCount(0);
+  const bands = await chart.locator('canvas').first().evaluate((element) => {
+    const canvas = element as HTMLCanvasElement;
+    const ratio = canvas.width / canvas.clientWidth;
+    const pixel = (fraction: number) => Array.from(canvas.getContext('2d')!.getImageData(
+      Math.round((84 + (canvas.clientWidth - 108) * fraction) * ratio), Math.round(canvas.height / 2), 1, 1).data);
+    return { warning: pixel(0.25), critical: pixel(0.35) };
+  });
+  expect(bands.warning[0] - bands.warning[2]).toBeGreaterThan(20);
+  expect(bands.critical[0] - bands.critical[1]).toBeGreaterThan(15);
   await expect(report.getByRole('button', { name: 'current_a', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const voltage = report.getByRole('button', { name: 'voltage_v', exact: true });
   await voltage.click();
@@ -244,9 +260,11 @@ test('shows saved report fields with the shared chart and existing mouse control
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(chart.locator('canvas')).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('serial-report-mobile.png'), fullPage: true });
-  await report.getByRole('tab', { name: 'Other test', exact: true }).click();
+  await report.getByRole('button', { name: 'Change test', exact: true }).click();
+  await report.getByRole('menuitem', { name: 'Other test', exact: true }).click();
   await expect(report.getByRole('status')).toContainText('No model is configured');
-  await report.getByRole('tab', { name: 'Current test', exact: true }).click();
+  await report.getByRole('button', { name: 'Change test', exact: true }).click();
+  await report.getByRole('menuitem', { name: 'Current test', exact: true }).click();
   await expect(chart.locator('canvas')).toBeVisible();
   expect(api.requests.filter((url) => url.endsWith('/test-runs/run/signals/signal/'))).toHaveLength(1);
   expect(api.requests.filter((url) => url.endsWith('/test-runs/run/signals/voltage/'))).toHaveLength(1);

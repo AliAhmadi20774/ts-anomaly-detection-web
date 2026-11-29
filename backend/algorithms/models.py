@@ -165,6 +165,7 @@ class SectionModelConfig(models.Model):
     name = models.CharField(max_length=160, validators=[RegexValidator(r"\S", "Name must not be blank.")])
     model_version = models.ForeignKey(ModelVersion, on_delete=models.PROTECT, related_name="section_configs")
     threshold = models.FloatField(validators=[NonNegativeFiniteValidator()])
+    critical_threshold = models.FloatField(validators=[NonNegativeFiniteValidator()])
     stride = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     batch_size = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     inference_params = models.JSONField(validators=[JsonObjectValidator()])
@@ -176,6 +177,10 @@ class SectionModelConfig(models.Model):
             models.UniqueConstraint(fields=["section", "name"], name="section_configs_name_unique"),
             models.CheckConstraint(condition=models.Q(name__regex=r"\S"), name="section_configs_name_not_blank"),
             models.CheckConstraint(condition=models.Q(threshold__gte=0, threshold__lt=float("inf")), name="section_configs_threshold_finite"),
+            models.CheckConstraint(
+                condition=models.Q(critical_threshold__gte=models.F("threshold"), critical_threshold__lt=float("inf")),
+                name="section_configs_critical_order",
+            ),
             models.CheckConstraint(condition=models.Q(stride__gt=0), name="section_configs_stride_positive"),
             models.CheckConstraint(condition=models.Q(batch_size__gt=0), name="section_configs_batch_positive"),
             models.CheckConstraint(
@@ -189,6 +194,9 @@ class SectionModelConfig(models.Model):
 
     def clean(self):
         super().clean()
+        if (type(self.critical_threshold) in (int, float) and type(self.threshold) in (int, float)
+                and self.critical_threshold < self.threshold):
+            raise ValidationError({"critical_threshold": "Critical threshold must be at least the anomaly threshold."})
         if self.model_version_id:
             try:
                 algorithm_key = self.model_version.algorithm.key
@@ -332,6 +340,7 @@ class AnalysisRun(models.Model):
     config = models.ForeignKey(SectionModelConfig, on_delete=models.PROTECT, related_name="analysis_runs")
     model_version = models.ForeignKey(ModelVersion, on_delete=models.PROTECT, related_name="analysis_runs")
     threshold = models.FloatField(validators=[NonNegativeFiniteValidator()])
+    critical_threshold = models.FloatField(null=True, blank=True, validators=[NonNegativeFiniteValidator()])
     source_sample_rate_hz = models.FloatField(validators=[PositiveFiniteValidator()])
     settings_snapshot = models.JSONField(validators=[JsonObjectValidator()])
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.RUNNING)
@@ -345,6 +354,12 @@ class AnalysisRun(models.Model):
         indexes = [models.Index(fields=["test_run", "-started_at"], name="analysis_runs_test_started_idx")]
         constraints = [
             models.CheckConstraint(condition=models.Q(threshold__gte=0, threshold__lt=float("inf")), name="analysis_runs_threshold_finite"),
+            models.CheckConstraint(
+                condition=models.Q(critical_threshold__isnull=True) | models.Q(
+                    critical_threshold__gte=models.F("threshold"), critical_threshold__lt=float("inf"),
+                ),
+                name="analysis_runs_critical_order",
+            ),
             models.CheckConstraint(condition=models.Q(source_sample_rate_hz__gt=0, source_sample_rate_hz__lt=float("inf")), name="analysis_runs_rate_positive"),
             models.CheckConstraint(
                 condition=Exact(
@@ -390,6 +405,15 @@ class WindowResult(models.Model):
             models.CheckConstraint(condition=models.Q(score__gte=0, score__lt=float("inf")), name="window_results_score_finite"),
             models.CheckConstraint(condition=models.Q(status__in=["normal", "anomaly"]), name="window_results_status_valid"),
         ]
+
+    @property
+    def severity(self) -> str:
+        if self.status == self.Status.NORMAL:
+            return "normal"
+        upper = self.analysis_run.critical_threshold
+        if upper is None:
+            return "anomaly"
+        return "critical" if self.score > upper else "warning"
 
     @property
     def start_time_s(self) -> float:

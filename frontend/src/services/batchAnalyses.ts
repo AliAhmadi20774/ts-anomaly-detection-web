@@ -24,6 +24,7 @@ export interface BatchAnalysisItem {
   status: 'pending' | 'running' | 'succeeded' | 'failed' | 'missing_test' | 'unconfigured' | 'interrupted';
   analysis_id: string | null;
   threshold: number | null;
+  critical_threshold: number | null;
   window_count: number;
   anomaly_count: number;
   decision: 'anomaly' | 'normal' | 'unassessed';
@@ -53,6 +54,7 @@ export interface ReportSection {
   status: BatchAnalysisItem['status'];
   decision: ReportSerial['decision'];
   threshold: number | null;
+  critical_threshold: number | null;
   start_time_s: number | null;
   end_time_s: number | null;
   model: { algorithm_key: string; version: number } | null;
@@ -60,6 +62,8 @@ export interface ReportSection {
   anomaly_count: number;
   max_score: number | null;
   anomaly_ranges: [number, number][];
+  warning_ranges: [number, number][];
+  critical_ranges: [number, number][] | null;
 }
 
 export interface ReportTest {

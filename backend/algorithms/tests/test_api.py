@@ -29,7 +29,7 @@ class AnalysisApiTests(APITestCase):
         )
         section = TestSection.objects.create(test=definition, name="Start", position=0, start_sample=0, end_sample=4)
         self.config = SectionModelConfig.objects.create(
-            section=section, model_version=version, name="Current", threshold=2.5,
+            section=section, model_version=version, name="Current", threshold=2.5, critical_threshold=2.5,
             stride=1, batch_size=2, inference_params={"reconstruction_repeats": 2},
         )
         timestamp = timezone.now()
@@ -91,6 +91,16 @@ class AnalysisApiTests(APITestCase):
         self.assertNotIn("Private", str(result.data))
         self.assertNotIn("/app/models", str(result.data))
 
+    def test_window_severity_uses_saved_upper_threshold_and_keeps_old_history_unclassified(self):
+        self.assertIsNone(self.client.get(self.detail_url).data["critical_threshold"])
+        result = self.client.get(self.windows_url)
+        self.assertEqual([row["severity"] for row in result.data["results"]], ["normal", "anomaly", "anomaly"])
+        AnalysisRun.objects.filter(pk=self.analysis.pk).update(critical_threshold=6.5)
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(critical_threshold=100)
+        result = self.client.get(self.windows_url)
+        self.assertEqual([row["severity"] for row in result.data["results"]], ["normal", "warning", "critical"])
+        self.assertEqual(self.client.get(self.detail_url).data["critical_threshold"], 6.5)
+
     def test_window_decision_filter_is_independent_of_analysis_status(self):
         url = self.windows_url
         for decision, count in (("normal", 1), ("anomaly", 2)):
@@ -137,7 +147,7 @@ class AnalysisApiTests(APITestCase):
 
     def test_saved_threshold_and_time_survive_live_setting_edits(self):
         analysis_id = self.analysis.pk
-        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, name="Changed configuration")
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100, name="Changed configuration")
         TestSection.objects.filter(pk=self.config.section_id).update(name="Changed section")
         TestRun.objects.filter(pk=self.test_run.pk).update(sample_rate_hz=500)
         detail = self.client.get(reverse("analysis-run-detail", args=[analysis_id]))

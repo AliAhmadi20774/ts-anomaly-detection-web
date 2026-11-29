@@ -58,7 +58,7 @@ class AnalysisRunTests(TransactionTestCase):
         )
         self.config = SectionModelConfig.objects.create(
             section=self.section, name="Current", model_version=self.version,
-            threshold=2.5, stride=1, batch_size=2, inference_params={"reconstruction_repeats": 2},
+            threshold=2.5, critical_threshold=2.5, stride=1, batch_size=2, inference_params={"reconstruction_repeats": 2},
         )
         SectionModelInput.objects.create(config=self.config, feature_name="current_a", signal=self.signal)
         self.runtime = SimpleNamespace(algorithm_key="lstm_ae", features=("current_a",), predict=self.predict)
@@ -108,7 +108,7 @@ class AnalysisRunTests(TransactionTestCase):
     def test_later_edits_do_not_change_saved_settings_scores_or_times(self):
         analysis = self.execute()
         snapshot = deepcopy(analysis.settings_snapshot)
-        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, inference_params={"reconstruction_repeats": 1})
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100, inference_params={"reconstruction_repeats": 1})
         TestSection.objects.filter(pk=self.section.pk).update(name="Renamed", end_sample=100)
         ModelVersion.objects.filter(pk=self.version.pk).update(architecture_params={"hidden_size": 300})
         SignalDefinition.objects.filter(pk=self.signal.pk).update(name="Renamed signal")
@@ -124,7 +124,7 @@ class AnalysisRunTests(TransactionTestCase):
     def test_edits_during_execution_do_not_replace_the_active_snapshot(self):
         def load_and_edit(version):
             self.assertFalse(connection.in_atomic_block)
-            SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, stride=2)
+            SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100, stride=2)
             ModelVersion.objects.filter(pk=self.version.pk).update(preprocessing=None)
             return self.runtime
 
@@ -282,6 +282,7 @@ class AnalysisRunTests(TransactionTestCase):
             {"status": "unknown"}, {"status": "running"}, {"status": "failed"},
             {"finished_at": None}, {"finished_at": analysis.started_at - timedelta(seconds=1)},
             {"threshold": -1}, {"threshold": float("nan")}, {"threshold": float("inf")},
+            {"critical_threshold": 1}, {"critical_threshold": float("inf")}, {"critical_threshold": float("nan")},
             {"source_sample_rate_hz": 0}, {"source_sample_rate_hz": float("inf")}, {"settings_snapshot": []},
         ):
             with self.subTest(changes=changes), self.assertRaises(IntegrityError), transaction.atomic():
@@ -289,3 +290,14 @@ class AnalysisRunTests(TransactionTestCase):
         analysis.status = AnalysisRun.Status.FAILED
         analysis.error_message = "Failed"
         analysis.full_clean()
+
+    def test_dual_thresholds_are_saved_and_severity_respects_both_boundaries(self):
+        self.config.critical_threshold = 6.5
+        self.config.save(update_fields=["critical_threshold"])
+        analysis = self.execute()
+        self.assertEqual((analysis.threshold, analysis.critical_threshold), (2.5, 6.5))
+        self.assertEqual([window.severity for window in analysis.windows.all()], ["normal", "warning", "critical"])
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(critical_threshold=100)
+        analysis.refresh_from_db()
+        self.assertEqual(analysis.critical_threshold, 6.5)
+        self.assertEqual([window.severity for window in analysis.windows.all()], ["normal", "warning", "critical"])

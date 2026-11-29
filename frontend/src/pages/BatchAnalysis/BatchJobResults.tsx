@@ -106,7 +106,8 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
           { title: 'Section', render: (_, item) => item.section_name ? <span title={item.config_name}>{item.section_name}</span> : '—' },
           { title: 'Result', render: (_, item) => resultTag(item) },
           { title: 'Anomalous windows', render: (_, item) => item.status === 'succeeded' ? `${item.anomaly_count} / ${item.window_count}` : '—' },
-          { title: 'Threshold', dataIndex: 'threshold', render: (value) => value == null ? '—' : String(value) },
+          { title: 'Threshold 1', dataIndex: 'threshold', render: (value) => value == null ? '—' : String(value) },
+          { title: 'Threshold 2', dataIndex: 'critical_threshold', render: (value) => value == null ? '—' : String(value) },
         ]} />
     </> }]} />}
   </section>;

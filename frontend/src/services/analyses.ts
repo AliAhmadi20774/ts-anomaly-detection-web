@@ -2,6 +2,7 @@ import { apiRequest } from './client';
 import type { Page } from './definitions';
 
 export type WindowDecision = 'normal' | 'anomaly';
+export type WindowSeverity = WindowDecision | 'warning' | 'critical';
 
 export interface AnalysisDetail {
   id: string;
@@ -13,6 +14,7 @@ export interface AnalysisDetail {
   started_at: string;
   finished_at: string | null;
   threshold: number;
+  critical_threshold: number | null;
   source_sample_rate_hz: number;
   window_count: number;
   anomaly_count: number;
@@ -31,6 +33,7 @@ export interface WindowResult {
   end_time_s: number;
   score: number;
   status: WindowDecision;
+  severity: WindowSeverity;
 }
 
 export const analyses = {

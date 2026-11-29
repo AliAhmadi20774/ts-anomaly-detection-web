@@ -6,6 +6,7 @@ import { hasPermission } from '@/services/auth';
 import { batchAnalyses, type SerialReport as Report } from '@/services/batchAnalyses';
 import ReportChart from './ReportChart';
 import useTestData from '@/hooks/useTestData';
+import TestSelector from '@/components/SignalChart/TestSelector';
 import '../index.css';
 
 export default function SerialReportPage() {
@@ -41,7 +42,8 @@ export default function SerialReportPage() {
   }, [batchId, jobId, deviceId, user, canView, requestedTest, retry]);
   const test = report?.tests.find((item) => (item.test_run ?? item.test_id) === selected);
   const unavailable = test?.sections.filter((section) => section.decision === 'unassessed') ?? [];
-  const missing = unavailable.some((section) => section.status === 'missing_test');
+  const testSelector = <TestSelector tests={(report?.tests ?? []).map((item) => ({ id: item.test_run ?? item.test_id, name: item.test_name }))}
+    value={selected ?? ''} onChange={setSelected} />;
   return <main className="serial-analysis-report" aria-label="Batch anomaly report">
     <header className="serial-analysis-report-header">
       <Button icon={<ArrowLeftOutlined />} aria-label="Back to dashboard" onClick={() => history.push(`/serial-batches/${batchId}/analysis`)} />
@@ -51,18 +53,10 @@ export default function SerialReportPage() {
       {!canView ? <Alert type="error" showIcon title="You do not have access to this report." />
         : error ? <Alert type="error" showIcon title={error} action={<Button onClick={() => setRetry((value) => value + 1)}>Retry</Button>} />
           : !report ? <Spin aria-label="Loading serial report" /> : <>
-            <nav className="serial-analysis-report-tabs" role="tablist" aria-label="Tests">
-              {report.tests.map((item) => <button type="button" role="tab" aria-selected={selected === (item.test_run ?? item.test_id)}
-                key={item.test_run ?? item.test_id} onClick={() => setSelected(item.test_run ?? item.test_id)}>{item.test_name}</button>)}
-            </nav>
-            {test && <section role="tabpanel" aria-label={test.test_name}>
-              {test.signals.some((signal) => signal.points.length > 0) ? <>
-                {unavailable.length > 0 && <Alert type="warning" showIcon title="Some sections were not evaluated. The plot includes saved results only." />}
-                <ReportChart key={test.test_run ?? test.test_id} test={test} getSignals={getSignals} />
-              </> : <div className="serial-analysis-no-data" role="status"><h2>{test.test_name} — {missing ? 'Missing Test' : 'Not evaluated'}</h2>
-                <p>{missing ? 'This test is missing. Model evaluation was not performed.'
-                  : unavailable.some((section) => section.status === 'unconfigured') ? 'No model is configured for this test. Model evaluation was not performed.'
-                    : 'No data is available for this test. Model evaluation was not performed.'}</p></div>}
+            {test && <section aria-label={test.test_name}>
+              {unavailable.length > 0 && test.signals.length > 0 && <Alert type="warning" showIcon
+                title="Some sections were not evaluated. The plot includes saved results only." />}
+              <ReportChart key={test.test_run ?? test.test_id} test={test} getSignals={getSignals} testSelector={testSelector} />
             </section>}
           </>}
     </div>
