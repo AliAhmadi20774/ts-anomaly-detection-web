@@ -1,6 +1,6 @@
 import { Alert, Empty, message } from 'antd';
 import { LineChart, type LineSeriesOption } from 'echarts/charts';
-import { DataZoomComponent, GridComponent } from 'echarts/components';
+import { DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { init, use, type EChartsType } from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
@@ -12,7 +12,15 @@ import { SignalDrawingOverlay, SignalDrawingTools, useSignalDrawing } from './Si
 import SignalMeasurement, { type Endpoint, type Measurement } from './SignalMeasurement';
 import useHorizontalPan from './useHorizontalPan';
 
-use([LineChart, GridComponent, DataZoomComponent, CanvasRenderer]);
+use([LineChart, GridComponent, DataZoomComponent, MarkAreaComponent, MarkLineComponent, CanvasRenderer]);
+
+export interface SignalSection {
+  id: string;
+  name: string;
+  startTime: number;
+  endTime: number;
+  anomalyRanges: [number, number][];
+}
 
 const colors = ['#1677ff', '#d97706', '#0f9d83', '#a855f7', '#e54865', '#0891b2', '#64748b', '#8b6f00'];
 const number = (value: number) => Number(value.toPrecision(8)).toString();
@@ -55,8 +63,8 @@ function nearestSample(chart: EChartsType, signal: SignalTraceData, sampleRate: 
   return sample;
 }
 
-export default function SignalGraphs({ signals, sampleRate, testName, testSelector }: {
-  signals: SignalTraceData[]; sampleRate: number; testName: string; testSelector?: ReactNode;
+export default function SignalGraphs({ signals, sampleRate, testName, testSelector, sections }: {
+  signals: SignalTraceData[]; sampleRate: number; testName: string; testSelector?: ReactNode; sections?: SignalSection[];
 }) {
   const host = useRef<HTMLDivElement>(null);
   const legend = useRef<HTMLDivElement>(null);
@@ -156,6 +164,25 @@ export default function SignalGraphs({ signals, sampleRate, testName, testSelect
       });
       if (!Number.isFinite(low)) { low = 0; high = 1; }
       const padding = (high - low || Math.abs(high) || 1) * 0.06;
+      const regions: NonNullable<LineSeriesOption['markArea']>['data'] = [];
+      for (const section of sections ?? []) {
+        regions.push([
+          { name: section.name, xAxis: section.startTime, itemStyle: { color: 'transparent' },
+            label: { show: true, position: 'insideTop', color: '#667085', fontSize: 11 } },
+          { xAxis: section.endTime },
+        ]);
+        for (const [start, end] of section.anomalyRanges) regions.push([
+          { xAxis: start, itemStyle: { color: 'rgba(239,68,68,0.14)' } }, { xAxis: end },
+        ]);
+      }
+      if (sections?.length) series.push({
+        id: 'analysis-sections', type: 'line', data: [], silent: true,
+        // Keep saved decision overlays independent of signal visibility and sampling.
+        markArea: { silent: true, label: { show: false }, data: regions },
+        markLine: { silent: true, symbol: 'none', label: { show: false },
+          lineStyle: { color: '#98a2b3', type: 'dashed', width: 1 },
+          data: [...new Set(sections.flatMap((section) => [section.startTime, section.endTime]))].map((xAxis) => ({ xAxis })) },
+      });
       instance.setOption({
         yAxis: { min: low - padding, max: high + padding }, series,
         ...(resetValueZoom ? { dataZoom: [{ id: 'value-inside', start: 0, end: 100 }] } : {}),
@@ -248,7 +275,7 @@ export default function SignalGraphs({ signals, sampleRate, testName, testSelect
       chart.current = null;
       redraw.current = () => {};
     };
-  }, [traces, sampleRate, sampleCount, timeMax, validRate, updateHover, grid, horizontalPan.activeRef, horizontalPan.stop]);
+  }, [traces, sampleRate, sampleCount, timeMax, validRate, updateHover, grid, horizontalPan.activeRef, horizontalPan.stop, sections]);
 
   useEffect(() => {
     selectedRef.current = selected;

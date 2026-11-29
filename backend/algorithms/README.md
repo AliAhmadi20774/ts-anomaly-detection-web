@@ -390,11 +390,13 @@ paginated results and window details. Leaving the page does not cancel execution
 
 Reports read stored results without loading weights or running inference. Signal
 names/bindings, section bounds, sample rates and thresholds use saved settings;
-raw samples come from the current stored measurements. Plot sampling preserves
-bucket peaks/troughs. All windows contribute to counts and merged anomaly ranges.
-Exact window rows remain paginated in All sections. The
-report reproduces legacy's interactive signal/section overview inside the app;
-it does not generate standalone HTML or invent a second severity threshold.
+raw samples come from the current stored measurements. All windows contribute to
+counts and merged anomaly ranges. Exact window rows remain paginated in All sections.
+Reports retain the legacy coverage/highlights and decision logic within the current
+application UI. The report uses the same signal chart as serial details, with full
+samples cached per test and saved section/anomaly overlays. Zoom, pan, signal toggles,
+measurements, drawing and screenshots share that chart's implementation. There is
+no separate legacy chart, standalone HTML or second severity threshold.
 
 `BatchAnalysisRun` records scope, requesting user, worker limit, timestamps and
 lease. `BatchAnalysisTask` saves ordered planned rows and their display labels.

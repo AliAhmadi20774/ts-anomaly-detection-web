@@ -21,6 +21,13 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
     const respond = (json: unknown, status = 200) => route.fulfill({ status, json });
     if (path.endsWith('/auth/me/')) return respond({ id: 1, username: 'tester', name: 'Tester', is_superuser: roles === undefined, permissions: roles ?? [] });
     if (path.endsWith('/test-runs/run/')) return respond({ flat_result_data: null });
+    if (path.endsWith('/test-runs/run/signals/')) return respond([
+      { id: 'signal', name: 'current_a', sample_count: 1001 }, { id: 'voltage', name: 'voltage_v', sample_count: 1001 },
+    ]);
+    if (path.endsWith('/test-runs/run/signals/signal/')) return respond({ id: 'signal', name: 'current_a',
+      samples: Array.from({ length: 1001 }, (_, index) => 1 + Math.sin(index / 20) * 0.5) });
+    if (path.endsWith('/test-runs/run/signals/voltage/')) return respond({ id: 'voltage', name: 'voltage_v',
+      samples: Array.from({ length: 1001 }, (_, index) => 12 + Math.cos(index / 30) * 0.25) });
     if (path.endsWith('/measurement-batches/batch/')) return respond({ id: 'batch', created_at: '2026-11-22T07:00:00Z', recorded_by_code: 'tester',
       devices: ['SN-001', 'SN-002'].map((serial_number, index) => ({ id: `serial-${index}`, device_type: 'device', device_type_name: 'Device', serial_number, tests: [{ id: 'run', test: 'test-one', test_name: 'Current test', sample_rate_hz: 1000, executed_at: '2026-11-20T07:00:00Z' }] })) });
     if (path.endsWith('/batch-analysis-runs/options/')) return respond({ tests: [{ id: 'test-one', name: 'Current test' }, { id: 'test-two', name: 'Other test' }] });
@@ -64,10 +71,10 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
         sections: [{ id: 'item-0', analysis_id: 'analysis-0', name: 'Start', config_name: 'Current', status: 'succeeded',
           decision: second ? 'normal' : 'anomaly', threshold: 0.35, start_time_s: 0, end_time_s: 1, model: { algorithm_key: 'lstm_ae', version: 1 },
           window_count: 39, anomaly_count: second ? 0 : 3, max_score: second ? 0.2 : 0.5,
-          score_points: [[0.1, 0.1], [0.3, second ? 0.2 : 0.5], [0.6, 0.1]], anomaly_ranges: second ? [] : [[0.2, 0.4]] }],
+          anomaly_ranges: second ? [] : [[0.2, 0.4]] }],
       }, { test_id: 'test-two', test_run: 'other-run', test_name: 'Other test', sample_rate_hz: null, signals: [], sections: [{ id: 'item-44', name: '',
         config_name: '', analysis_id: null, status: 'unconfigured', decision: 'unassessed', threshold: null, start_time_s: null,
-        end_time_s: null, model: null, window_count: 0, anomaly_count: 0, max_score: null, score_points: [], anomaly_ranges: [] }] }] });
+        end_time_s: null, model: null, window_count: 0, anomaly_count: 0, max_score: null, anomaly_ranges: [] }] }] });
     }
     if (/\/analysis-runs\/analysis-\d+\/windows\/$/.test(path)) return respond(paged([{ id: 1, start_time_s: 0, end_time_s: 0.05, score: 0.5, status: 'anomaly' }]));
     if (/\/analysis-runs\/analysis-\d+\/$/.test(path)) return respond({ id: 'analysis-0', config_name: 'Current', section_name: 'Start', status: 'succeeded',
@@ -185,7 +192,7 @@ test('read-only permissions show saved results without execution controls or una
   await expect(page.getByRole('button', { name: 'Anomaly detection', exact: true })).toHaveCount(0);
 });
 
-test('opens the legacy-style dashboard and a full-page serial report without running a model', async ({ page }) => {
+test('shows saved report fields with the shared chart and existing mouse controls', async ({ page }) => {
   const api = await mockBatchApi(page, { saved: true });
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -199,19 +206,50 @@ test('opens the legacy-style dashboard and a full-page serial report without run
   await row.getByRole('link', { name: 'Current test', exact: true }).click();
   const report = page.getByRole('main', { name: 'Batch anomaly report', exact: true });
   await expect(report.getByText(/Serial Number: SN-001/)).toBeVisible({ timeout: 30_000 });
-  const chart = report.getByRole('img', { name: 'Current test signal and anomaly regions' });
+  const chart = report.getByRole('img', { name: 'Signal chart', exact: true });
   await expect(chart.locator('canvas')).toBeVisible();
+  await expect(report.getByRole('button', { name: 'current_a', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const voltage = report.getByRole('button', { name: 'voltage_v', exact: true });
+  await voltage.click();
+  await expect(voltage).toHaveAttribute('aria-pressed', 'false');
+  await voltage.click();
+  await report.getByRole('button', { name: 'Hide all', exact: true }).click();
+  await expect(report.getByText('No signals visible', { exact: true })).toBeVisible();
+  await report.getByRole('button', { name: 'Show all', exact: true }).click();
+  await expect(voltage).toHaveAttribute('aria-pressed', 'true');
+  const visibleTime = report.getByLabel('Visible time range');
+  const fullRange = await visibleTime.innerText();
   const box = (await chart.boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.3, box.y + 180);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.6, box.y + 200, { steps: 5 });
-  await expect(report.locator('.anomaly-report-selection')).toBeVisible();
+  await expect(report.locator('.signal-chart-selection')).toBeVisible();
   await page.mouse.up();
-  await expect(report.locator('.anomaly-report-selection')).toHaveCount(0);
-  await page.mouse.wheel(0, 120);
+  await expect(report.locator('.signal-chart-selection')).toHaveCount(0);
+  await expect(visibleTime).not.toHaveText(fullRange);
+  const boxedRange = await visibleTime.innerText();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + 190);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(box.x + box.width * 0.55, box.y + 190, { steps: 5 });
+  await page.mouse.up({ button: 'right' });
+  await expect(visibleTime).not.toHaveText(boxedRange);
+  await page.mouse.dblclick(box.x + box.width * 0.5, box.y + 190);
+  await expect(visibleTime).toHaveText(fullRange);
+  await page.mouse.wheel(0, -100);
+  await expect(visibleTime).not.toHaveText(fullRange);
+  await page.mouse.wheel(0, 100);
+  await expect(visibleTime).toHaveText(fullRange);
   await page.screenshot({ path: test.info().outputPath('serial-report-desktop.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(chart.locator('canvas')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('serial-report-mobile.png'), fullPage: true });
   await report.getByRole('tab', { name: 'Other test', exact: true }).click();
   await expect(report.getByRole('status')).toContainText('No model is configured');
+  await report.getByRole('tab', { name: 'Current test', exact: true }).click();
+  await expect(chart.locator('canvas')).toBeVisible();
+  expect(api.requests.filter((url) => url.endsWith('/test-runs/run/signals/signal/'))).toHaveLength(1);
+  expect(api.requests.filter((url) => url.endsWith('/test-runs/run/signals/voltage/'))).toHaveLength(1);
   await report.getByRole('button', { name: 'Back to dashboard', exact: true }).click();
   await workspace.getByRole('row').filter({ hasText: 'SN-002' }).getByRole('link', { name: 'Open report', exact: true }).click();
   await expect(report.getByText(/Serial Number: SN-002/)).toBeVisible();
