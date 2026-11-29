@@ -18,6 +18,14 @@ export default [
     component: './SerialBatches', access: 'canViewSerialBatches',
   },
   {
+    path: '/serial-batches/:batchId/analysis/:jobId/serials/:deviceId', name: 'batch-serial-report',
+    component: './BatchAnalysis/SerialReport', access: 'canViewBatchAnalyses', hideInMenu: true, layout: false,
+  },
+  {
+    path: '/serial-batches/:batchId/analysis', name: 'batch-analysis',
+    component: './BatchAnalysis', access: 'canViewBatchAnalyses', hideInMenu: true, layout: false,
+  },
+  {
     path: '/serial-batches/:batchId/serials/:deviceId', name: 'serial-detail',
     component: './SerialDetail', access: 'canViewSerialBatches', hideInMenu: true,
   },

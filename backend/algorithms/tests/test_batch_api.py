@@ -261,3 +261,104 @@ class BatchAnalysisApiTests(APITransactionTestCase):
             response = self.client.post(self.url, {"batch": str(self.batch.pk)}, format="json")
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("Private", str(response.data))
+
+    def test_serial_summary_counts_whole_serials_and_filters_without_hiding_missing_work(self):
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100)
+        job = self.create_job()
+        self.execute()
+        url = reverse("batch-analysis-run-serials", args=[job.pk])
+        response = self.client.get(url, {"page_size": 1})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["summary"], {"total": 2, "anomaly": 0, "normal": 0, "unassessed": 2})
+        self.assertEqual(response.data["count"], 2)
+        self.assertEqual(len(response.data["results"]), 1)
+        self.assertEqual((response.data["results"][0]["evaluated_tests"], response.data["results"][0]["test_count"]), (1, 2))
+        self.assertEqual(response.data["results"][0]["tests"][0]["name"], "Current test")
+        self.assertTrue(response.data["results"][0]["has_unassessed"])
+        self.assertEqual(self.client.get(url, {"decision": "normal"}).data["count"], 0)
+        self.assertEqual(self.client.get(url, {"search": "sn-002"}).data["count"], 1)
+        self.assertEqual(self.client.get(url, {"search": "Current test"}).data["count"], 2)
+        self.assertEqual(self.client.get(url, {"search": "Start"}).data["count"], 2)
+        self.assertEqual(self.client.get(url, {"test": self.test.pk, "sort": "severity"}).data["count"], 2)
+        selected = self.create_job(self.test.pk)
+        self.execute()
+        response = self.client.get(reverse("batch-analysis-run-serials", args=[selected.pk]))
+        self.assertEqual(response.data["summary"], {"total": 2, "anomaly": 0, "normal": 2, "unassessed": 0})
+
+    def test_report_uses_saved_bindings_bounds_thresholds_and_all_anomaly_intervals(self):
+        job = self.create_job()
+        self.execute()
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100)
+        self.config.inputs.all().delete()
+        DeviceRun.objects.filter(pk=self.runs[0].device_run_id).update(serial_number="Renamed")
+        with patch("algorithms.inference.load_model") as load:
+            response = self.client.get(reverse("batch-analysis-run-report", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
+        load.assert_not_called()
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["serial_number"], "SN-001")
+        test, unconfigured = response.data["tests"]
+        self.assertEqual(test["signals"][0]["points"], [[0, 1], [0.001, 2], [0.002, 3], [0.003, 4]])
+        section = test["sections"][0]
+        self.assertEqual((section["threshold"], section["start_time_s"], section["end_time_s"]), (2.5, 0, 0.004))
+        self.assertEqual((section["window_count"], section["anomaly_count"], section["max_score"]), (3, 2, 12.5))
+        self.assertEqual(section["anomaly_ranges"], [[0.001, 0.004]])
+        self.assertEqual(unconfigured["sections"][0]["decision"], "unassessed")
+        self.assertEqual(unconfigured["signals"], [])
+        self.assertNotIn("weights", str(response.data))
+        self.assertNotIn("settings_snapshot", str(response.data))
+        serials = self.client.get(reverse("batch-analysis-run-serials", args=[job.pk])).data
+        self.assertEqual(serials["summary"]["anomaly"], 2)
+        self.assertEqual(serials["results"][0]["serial_number"], "SN-001")
+
+    def test_report_requires_raw_signal_and_window_permissions_and_scopes_serial_to_job(self):
+        job = self.create_job(self.test.pk)
+        self.execute()
+        url = reverse("batch-analysis-run-report", args=[job.pk])
+        self.assertEqual(self.client.get(url).status_code, 400)
+        self.assertEqual(self.client.get(url, {"device_run": "bad"}).status_code, 400)
+        self.assertEqual(self.client.get(url, {"device_run": uuid4()}).status_code, 404)
+        self.grant("devices.view_measurementbatch", "algorithms.view_batchanalysisrun", "algorithms.view_batchanalysistask")
+        self.assertEqual(self.client.get(url, {"device_run": self.runs[0].device_run_id}).status_code, 403)
+        self.grant("algorithms.view_analysisrun", "algorithms.view_windowresult", "devices.view_testrun", "devices.view_signaltrace")
+        self.assertEqual(self.client.get(url, {"device_run": self.runs[0].device_run_id}).status_code, 200)
+
+    def test_report_missing_measurements_and_failed_execution_are_not_reported_as_normal(self):
+        SignalTrace.objects.filter(test_run=self.runs[1]).update(samples=[])
+        job = self.create_job(self.test.pk)
+        self.execute()
+        response = self.client.get(reverse("batch-analysis-run-report", args=[job.pk]), {"device_run": self.runs[1].device_run_id})
+        test = response.data["tests"][0]
+        self.assertEqual(test["sections"][0]["decision"], "unassessed")
+        self.assertEqual(test["signals"][0]["points"], [])
+        self.assertTrue(test["signals"][0]["error_message"])
+
+    def test_large_report_keeps_short_anomalies_while_bounding_chart_points(self):
+        values = [0.01] * 5001
+        values[2500] = 10
+        SignalTrace.objects.filter(test_run=self.runs[0]).update(samples=values)
+        TestSection.objects.filter(pk=self.config.section_id).update(end_sample=5001)
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(batch_size=500)
+        # Keep the other serial's section valid as well.
+        SignalTrace.objects.filter(test_run=self.runs[1]).update(samples=[0.01] * 5001)
+        job = self.create_job(self.test.pk)
+        self.execute()
+        response = self.client.get(reverse("batch-analysis-run-report", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
+        test = response.data["tests"][0]
+        section = test["sections"][0]
+        self.assertEqual((section["window_count"], section["anomaly_count"]), (5000, 2))
+        self.assertEqual(section["anomaly_ranges"], [[2.499, 2.502]])
+        self.assertIn([2.5, 10], test["signals"][0]["points"])
+
+    def test_dashboard_counts_sections_once_when_multiple_models_evaluate_the_same_section(self):
+        config = SectionModelConfig.objects.create(
+            section=self.config.section, model_version=self.config.model_version, name="Comparison",
+            threshold=2.5, stride=1, batch_size=2, inference_params={"reconstruction_repeats": 2},
+        )
+        SectionModelInput.objects.create(config=config, feature_name="current_a", signal=self.signal)
+        job = self.create_job(self.test.pk)
+        self.execute()
+        response = self.client.get(reverse("batch-analysis-run-serials", args=[job.pk]), {"sort": "severity"})
+        self.assertEqual(response.data["count"], 2)
+        for serial in response.data["results"]:
+            self.assertEqual((serial["evaluated_tests"], serial["test_count"]), (1, 1))
+            self.assertEqual((serial["tests"][0]["anomalous_sections"], serial["tests"][0]["total_sections"]), (1, 1))

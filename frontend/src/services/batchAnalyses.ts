@@ -30,6 +30,54 @@ export interface BatchAnalysisItem {
   error_message: string;
 }
 
+export interface ReportSerial {
+  id: string;
+  serial_number: string;
+  decision: 'anomaly' | 'normal' | 'unassessed';
+  has_unassessed: boolean;
+  test_count: number;
+  evaluated_tests: number;
+  tests: { id: string; name: string; total_sections: number; anomalous_sections: number; sections_with_anomaly: string[]; status: string; evaluated: boolean }[];
+}
+
+export interface ReportSerials extends Page<ReportSerial> {
+  summary: { total: number; anomaly: number; normal: number; unassessed: number };
+  tests: { test_id: string; test_name: string }[];
+}
+
+export interface ReportSection {
+  id: string;
+  analysis_id: string | null;
+  name: string;
+  config_name: string;
+  status: BatchAnalysisItem['status'];
+  decision: ReportSerial['decision'];
+  threshold: number | null;
+  start_time_s: number | null;
+  end_time_s: number | null;
+  model: { algorithm_key: string; version: number } | null;
+  window_count: number;
+  anomaly_count: number;
+  max_score: number | null;
+  anomaly_ranges: [number, number][];
+}
+
+export interface ReportTest {
+  test_id: string;
+  test_run: string | null;
+  test_name: string;
+  sample_rate_hz: number | null;
+  signals: { id: string; name: string; sample_count: number; points: [number, number][]; error_message: string }[];
+  sections: ReportSection[];
+}
+
+export interface SerialReport {
+  device_run: string;
+  serial_number: string;
+  device_type_name: string;
+  tests: ReportTest[];
+}
+
 export const batchAnalyses = {
   options: (batch: string, signal?: AbortSignal) =>
     apiRequest<{ tests: { id: string; name: string }[] }>('/batch-analysis-runs/options/', { params: { batch }, signal }),
@@ -38,6 +86,10 @@ export const batchAnalyses = {
   detail: (id: string, signal?: AbortSignal) => apiRequest<BatchAnalysisJob>(`/batch-analysis-runs/${id}/`, { signal }),
   items: (id: string, page: number, search: string, decision?: string, signal?: AbortSignal) =>
     apiRequest<Page<BatchAnalysisItem>>(`/batch-analysis-runs/${id}/items/`, { params: { page, page_size: 20, search, decision }, signal }),
+  serials: (id: string, page: number, search: string, decision?: string, signal?: AbortSignal, test?: string, sort?: string) =>
+    apiRequest<ReportSerials>(`/batch-analysis-runs/${id}/serials/`, { params: { page, page_size: 20, search, decision, test, sort }, signal }),
+  report: (id: string, device_run: string, signal?: AbortSignal) =>
+    apiRequest<SerialReport>(`/batch-analysis-runs/${id}/report/`, { params: { device_run }, signal }),
   start: (batch: string, test: string | null) =>
     apiRequest<BatchAnalysisJob>('/batch-analysis-runs/', { method: 'POST', data: { batch, test } }),
 };

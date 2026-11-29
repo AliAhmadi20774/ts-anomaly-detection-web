@@ -8,13 +8,15 @@ from django.views.decorators.cache import never_cache
 from django_filters import rest_framework as filters
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework import serializers
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 from rest_framework.reverse import reverse
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
 from algorithms.batch_jobs import BatchAlreadyRunning, create_batch_job
+from algorithms.batch_reports import report_serials, serial_report, serial_summaries
 from algorithms.batch_serializers import (
     BatchAnalysisItemsQuerySerializer, BatchAnalysisOptionsQuerySerializer, BatchAnalysisRequestSerializer,
     BatchAnalysisRunSerializer, BatchAnalysisTaskSerializer,
@@ -106,3 +108,38 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
         page = self.paginate_queryset(items)
         output = BatchAnalysisTaskSerializer(page, many=True)
         return self.get_paginated_response(output.data)
+
+    @action(detail=True, methods=["get"])
+    def serials(self, request, pk=None):
+        job = self.get_object()
+        serials = report_serials(job)
+        summary = serials.aggregate(
+            total=Count("pk"), anomaly=Count("pk", filter=Q(decision="anomaly")),
+            normal=Count("pk", filter=Q(decision="normal")), unassessed=Count("pk", filter=Q(decision="unassessed")),
+        )
+        query = BatchAnalysisItemsQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        if search := query.validated_data.get("search"):
+            matches = job.items.filter(Q(test_name__icontains=search) | Q(section_name__icontains=search)).values("device_run_id")
+            serials = serials.filter(Q(saved_serial_number__icontains=search) | Q(pk__in=matches))
+        if decision := query.validated_data.get("decision"):
+            serials = serials.filter(decision=decision)
+        if request.query_params.get("test"):
+            test_id = serializers.UUIDField().run_validation(request.query_params["test"])
+            serials = serials.filter(pk__in=job.items.filter(test_id=test_id).values("device_run_id"))
+        if request.query_params.get("sort") == "severity":
+            serials = serials.order_by("-has_anomaly", "-anomalous_test_count", "saved_serial_number", "id")
+        page = self.paginate_queryset(serials)
+        output = self.get_paginated_response(serial_summaries(job, page))
+        output.data["summary"] = summary
+        output.data["tests"] = list(job.items.order_by("test_name", "test_id").values("test_id", "test_name").distinct())
+        return output
+
+    @action(detail=True, methods=["get"])
+    def report(self, request, pk=None):
+        job = self.get_object()
+        device_run_id = serializers.UUIDField().run_validation(request.query_params.get("device_run"))
+        result = serial_report(job, device_run_id)
+        if result is None:
+            raise NotFound("This serial does not belong to the selected batch analysis.")
+        return Response(result)

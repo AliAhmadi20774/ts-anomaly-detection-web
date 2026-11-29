@@ -28,6 +28,11 @@ class BatchAnalysisPermissions(ModelPermissions):
                 "algorithms.add_analysisrun", "algorithms.view_analysisrun",
                 "algorithms.view_sectionmodelconfig", "devices.view_testrun",
             ))
-        if view.action == "items":
+        if view.action in ("items", "serials"):
             return request.user.has_perm("algorithms.view_batchanalysistask")
+        if view.action == "report":
+            return request.user.has_perms((
+                "algorithms.view_batchanalysistask", "algorithms.view_analysisrun", "algorithms.view_windowresult",
+                "devices.view_testrun", "devices.view_signaltrace",
+            ))
         return True

@@ -367,11 +367,15 @@ the service does not read a local DAT folder directly.
 
 ## Batch queue and interface
 
-The **Anomaly detection** action on the batch-details page selects one test or
-all tests. It starts a background request, polls progress and shows saved results
-by serial, test and section. Users can search serials, filter anomaly/normal/not
-assessed rows and expand existing window results in the app. Closing the panel
-does not cancel execution. History is fetched again when it opens.
+The **Anomaly detection** action opens `/serial-batches/{batchId}/analysis`, a
+full-page workspace for one test or all tests. The dashboard follows legacy's
+serial status, coverage, per-test highlights, search and severity sorting. A
+separate serial-report route displays test tabs and the original signal with
+vertical section names, boundaries and anomaly intervals. Serial summaries
+cover the complete job, independently of pagination.
+Anomalies take precedence; a serial is normal only when every task has scored
+windows. Otherwise its decision remains undecided. The All sections tab retains
+paginated results and window details. Leaving the page does not cancel execution.
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -380,6 +384,16 @@ does not cancel execution. History is fetched again when it opens.
 | `GET /api/batch-analysis-runs/options/?batch=<uuid>` | Test choices belonging to the batch's device types, including missing expected tests. |
 | `GET /api/batch-analysis-runs/{id}/` | State and completed/failed/skipped item counts. |
 | `GET /api/batch-analysis-runs/{id}/items/` | Paginated rows; optional serial `search` and `decision=anomaly`, `normal` or `unassessed`. |
+| `GET /api/batch-analysis-runs/{id}/serials/` | Paginated serial decisions and whole-job summary; supports `search` and `decision`. |
+| `GET /api/batch-analysis-runs/{id}/report/?device_run=<uuid>` | One serial's tests, signal plots and saved section scores; the serial must belong to this job. |
+
+Reports read stored results without loading weights or running inference. Signal
+names/bindings, section bounds, sample rates and thresholds use saved settings;
+raw samples come from the current stored measurements. Plot sampling preserves
+bucket peaks/troughs. All windows contribute to counts and merged anomaly ranges.
+Exact window rows remain paginated in All sections. The
+report reproduces legacy's interactive signal/section overview inside the app;
+it does not generate standalone HTML or invent a second severity threshold.
 
 `BatchAnalysisRun` records scope, requesting user, worker limit, timestamps and
 lease. `BatchAnalysisTask` saves ordered planned rows and their display labels.
@@ -416,6 +430,8 @@ Reads require `algorithms.view_batchanalysisrun` and
 `algorithms.view_analysisrun`, `algorithms.view_sectionmodelconfig` and
 `devices.view_testrun`, plus item-read permission. Sessions and CSRF follow the
 existing API. Run migrations before starting the updated backend.
+Report reads additionally require `algorithms.view_analysisrun`,
+`algorithms.view_windowresult`, `devices.view_testrun` and `devices.view_signaltrace`.
 
 ## Analysis API
 

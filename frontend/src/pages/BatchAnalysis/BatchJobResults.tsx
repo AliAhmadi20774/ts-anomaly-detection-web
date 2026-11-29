@@ -1,18 +1,20 @@
 import { Link } from '@umijs/max';
-import { Alert, Button, Input, Progress, Select, Spin, Table, Tag } from 'antd';
+import { Alert, Button, Input, Progress, Select, Spin, Table, Tabs, Tag } from 'antd';
 import { type Key, useEffect, useState } from 'react';
 import { type BatchAnalysisItem, type BatchAnalysisJob, batchAnalyses } from '@/services/batchAnalyses';
 import type { Page } from '@/services/definitions';
 import AnalysisResults from '../SerialDetail/AnalysisResults';
 import '../SerialDetail/AnomalyAnalysis.css';
+import BatchReport from './BatchReport';
 
 export const batchStatus = { queued: 'Queued', running: 'Running', completed: 'Completed', failed: 'Failed', interrupted: 'Interrupted' };
 const itemStatus = { pending: 'Pending', running: 'Running', failed: 'Failed', missing_test: 'Missing test', unconfigured: 'No model', interrupted: 'Interrupted', succeeded: 'Not assessed' };
 export const isBatchActive = (job: BatchAnalysisJob) => job.status === 'queued' || job.status === 'running';
 
-export default function BatchJobResults({ id, batchId, refresh, canViewItems, canViewAnalysis, canViewWindows, onUpdate }: {
+export default function BatchJobResults({ id, batchId, refresh, canViewItems, canViewAnalysis, canViewWindows, canViewReport, onUpdate }: {
   id: string; batchId: string; refresh: number; canViewItems: boolean; canViewAnalysis: boolean; canViewWindows: boolean;
   onUpdate: (job: BatchAnalysisJob) => void;
+  canViewReport: boolean;
 }) {
   const [job, setJob] = useState<BatchAnalysisJob>();
   const [error, setError] = useState<string>();
@@ -78,7 +80,10 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
       {(job.status === 'failed' || job.status === 'interrupted') && <Alert type="warning" showIcon title="Execution stopped. Review the saved results before running again." />}
       {job.status === 'completed' && job.total_count === 0 && <Alert type="info" title="No tests were available for analysis." />}
     </>}
-    {canViewItems && <>
+    {canViewItems && <Tabs items={[
+      { key: 'report', label: 'Report', children: <BatchReport id={id} batchId={batchId} canViewReport={canViewReport}
+        revision={`${refresh}:${job?.completed_count}:${job?.status}`} /> },
+      { key: 'sections', label: 'All sections', children: <>
       <div className="batch-analysis-filters">
         <Input aria-label="Search analysis serials" placeholder="Find a serial" allowClear value={search}
           onChange={(event) => { setSearch(event.target.value); setPage(1); setExpanded([]); }} />
@@ -104,6 +109,6 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
           { title: 'Anomalous windows', render: (_, item) => item.status === 'succeeded' ? `${item.anomaly_count} / ${item.window_count}` : '—' },
           { title: 'Threshold', dataIndex: 'threshold', render: (value) => value == null ? '—' : String(value) },
         ]} />
-    </>}
+    </> }]} />}
   </section>;
 }

@@ -46,6 +46,28 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
       return respond(paged(rows.slice(offset, offset + 20), rows.length));
     }
     if (path.endsWith('/batch-analysis-runs/job-one/')) return respond(job());
+    if (path.endsWith('/batch-analysis-runs/job-one/serials/')) {
+      const rows = [
+        { id: 'serial-0', serial_number: 'SN-001', decision: 'anomaly', has_unassessed: true },
+        { id: 'serial-1', serial_number: 'SN-002', decision: 'unassessed', has_unassessed: true },
+      ].filter((serial) => (!url.searchParams.get('search') || serial.serial_number.includes(url.searchParams.get('search')!))
+        && (!url.searchParams.get('decision') || serial.decision === url.searchParams.get('decision')));
+      return respond({ ...paged(rows.map(serial => ({ ...serial, test_count: 2, evaluated_tests: 1, tests: [{ id: 'test-one', name: 'Current test', evaluated: true, status: serial.decision === 'anomaly' ? 'anomaly' : 'normal', total_sections: 1, anomalous_sections: serial.decision === 'anomaly' ? 1 : 0, sections_with_anomaly: serial.decision === 'anomaly' ? ['Start'] : [] }, { id: 'test-two', name: 'Other test', evaluated: false, status: 'unconfigured', total_sections: 0, anomalous_sections: 0, sections_with_anomaly: [] }] }))), summary: { total: 2, anomaly: 1, normal: 0, unassessed: 1 }, tests: [{ test_id: 'test-one', test_name: 'Current test' }, { test_id: 'test-two', test_name: 'Other test' }] });
+    }
+    if (path.endsWith('/batch-analysis-runs/job-one/report/')) {
+      const second = url.searchParams.get('device_run') === 'serial-1';
+      return respond({ device_run: second ? 'serial-1' : 'serial-0', serial_number: second ? 'SN-002' : 'SN-001', tests: [{
+        test_id: 'test-one', test_run: 'run', test_name: 'Current test', sample_rate_hz: 1000,
+        signals: [{ id: 'signal', name: 'current_a', sample_count: 1000, error_message: '',
+          points: Array.from({ length: 500 }, (_, index) => [index / 500, 1 + Math.sin(index / 20) * 0.5]) }],
+        sections: [{ id: 'item-0', analysis_id: 'analysis-0', name: 'Start', config_name: 'Current', status: 'succeeded',
+          decision: second ? 'normal' : 'anomaly', threshold: 0.35, start_time_s: 0, end_time_s: 1, model: { algorithm_key: 'lstm_ae', version: 1 },
+          window_count: 39, anomaly_count: second ? 0 : 3, max_score: second ? 0.2 : 0.5,
+          score_points: [[0.1, 0.1], [0.3, second ? 0.2 : 0.5], [0.6, 0.1]], anomaly_ranges: second ? [] : [[0.2, 0.4]] }],
+      }, { test_id: 'test-two', test_run: 'other-run', test_name: 'Other test', sample_rate_hz: null, signals: [], sections: [{ id: 'item-44', name: '',
+        config_name: '', analysis_id: null, status: 'unconfigured', decision: 'unassessed', threshold: null, start_time_s: null,
+        end_time_s: null, model: null, window_count: 0, anomaly_count: 0, max_score: null, score_points: [], anomaly_ranges: [] }] }] });
+    }
     if (/\/analysis-runs\/analysis-\d+\/windows\/$/.test(path)) return respond(paged([{ id: 1, start_time_s: 0, end_time_s: 0.05, score: 0.5, status: 'anomaly' }]));
     if (/\/analysis-runs\/analysis-\d+\/$/.test(path)) return respond({ id: 'analysis-0', config_name: 'Current', section_name: 'Start', status: 'succeeded',
       threshold: 0.35, window_count: 39, anomaly_count: 3, settings_snapshot: { model: { algorithm_key: 'lstm_ae', version: 1 }, inputs: [{ signal_name: 'current_a' }] } });
@@ -60,7 +82,7 @@ test('runs all tests once, polls progress, reopens history and reviews filtered 
   await expect(page.getByRole('button', { name: 'Anomaly detection', exact: true })).toBeVisible({ timeout: 30_000 });
   expect(api.requests.filter((url) => url.includes('batch-analysis-runs'))).toEqual([]);
   await page.getByRole('button', { name: 'Anomaly detection', exact: true }).click();
-  const drawer = page.getByRole('dialog', { name: 'Batch anomaly detection' });
+  const drawer = page.getByRole('main', { name: 'Batch anomaly detection', exact: true });
   const run = drawer.getByRole('button', { name: 'Run batch analysis', exact: true });
   await expect(run).toBeEnabled();
   await run.click();
@@ -71,12 +93,13 @@ test('runs all tests once, polls progress, reopens history and reviews filtered 
   await expect(run).toBeDisabled();
   expect(api.posts).toEqual([{ batch: 'batch', test: null }]);
   await expect.poll(() => api.requests.filter((url) => url.endsWith('/job-one/')).length).toBeGreaterThan(1);
-  await drawer.getByRole('button', { name: 'Close', exact: true }).click();
+  await drawer.getByRole('button', { name: 'Back to batch', exact: true }).click();
   api.finish();
   await page.getByRole('button', { name: 'Anomaly detection', exact: true }).click();
   await expect(drawer.getByText('45 / 45', { exact: true })).toBeVisible();
   await expect(run).toBeEnabled();
   expect(api.posts).toHaveLength(1);
+  await drawer.getByRole('tab', { name: 'All sections', exact: true }).click();
   await drawer.getByRole('combobox', { name: 'Batch result filter' }).click();
   await drawer.getByRole('combobox', { name: 'Batch result filter' }).press('ArrowDown');
   await drawer.getByRole('combobox', { name: 'Batch result filter' }).press('Enter');
@@ -96,7 +119,9 @@ test('runs all tests once, polls progress, reopens history and reviews filtered 
   await expect(drawer.getByRole('row').filter({ hasText: 'SN-001' })).toHaveCount(0);
   await drawer.getByRole('textbox', { name: 'Search analysis serials' }).clear();
   await expect(drawer.locator('.ant-spin-spinning')).toHaveCount(0);
-  await drawer.locator('.ant-drawer-body').evaluate((element) => { element.scrollTop = 0; });
+  await page.evaluate(() => scrollTo(0, 0));
+  await drawer.getByRole('tab', { name: 'Report', exact: true }).click();
+  await expect(drawer.getByRole('columnheader', { name: 'Coverage', exact: true })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('batch-analysis-desktop.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -104,7 +129,7 @@ test('runs all tests once, polls progress, reopens history and reviews filtered 
     const bounds = await drawer.boundingBox();
     return Boolean(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 391);
   }).toBe(true);
-  await drawer.locator('.ant-drawer-body').evaluate((element) => { element.scrollTop = 0; });
+  await page.evaluate(() => scrollTo(0, 0));
   await expect(run).toBeInViewport();
   await page.screenshot({ path: test.info().outputPath('batch-analysis-mobile.png'), fullPage: true });
 });
@@ -113,7 +138,7 @@ test('sends a selected test and handles another user starting the same batch wit
   const api = await mockBatchApi(page, { conflict: true });
   await page.goto('/serial-batches/batch');
   await page.getByRole('button', { name: 'Anomaly detection', exact: true }).click();
-  const drawer = page.getByRole('dialog', { name: 'Batch anomaly detection' });
+  const drawer = page.getByRole('main', { name: 'Batch anomaly detection', exact: true });
   await expect(drawer.getByRole('button', { name: 'Run batch analysis', exact: true })).toBeEnabled();
   await drawer.getByRole('combobox', { name: 'Tests to analyze' }).click();
   await drawer.getByRole('combobox', { name: 'Tests to analyze' }).press('ArrowDown');
@@ -133,7 +158,7 @@ test('read-only permissions show saved results without execution controls or una
   const api = await mockBatchApi(page, { saved: true, permissions: [...base, 'algorithms.view_batchanalysisrun', 'algorithms.view_batchanalysistask'] });
   await page.goto('/serial-batches/batch');
   await page.getByRole('button', { name: 'Anomaly detection', exact: true }).click();
-  const drawer = page.getByRole('dialog', { name: 'Batch anomaly detection' });
+  const drawer = page.getByRole('main', { name: 'Batch anomaly detection', exact: true });
   await expect(drawer.getByRole('row').filter({ hasText: 'SN-001' }).first()).toBeVisible();
   await expect(drawer.getByRole('button', { name: 'Run batch analysis', exact: true })).toHaveCount(0);
   await expect(drawer.getByRole('button', { name: 'Expand row', exact: true })).toHaveCount(0);
@@ -141,6 +166,45 @@ test('read-only permissions show saved results without execution controls or una
   expect(api.posts).toHaveLength(0);
   api.setRoles(base);
   await page.reload();
+  await expect(page.getByText('You do not have access to batch analysis.', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('region', { name: 'Batch analysis results', exact: true })).toHaveCount(0);
+  await page.goto('/serial-batches/batch');
   await expect(page.getByRole('region', { name: 'Batch overview', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Anomaly detection', exact: true })).toHaveCount(0);
+});
+
+test('opens the legacy-style dashboard and a full-page serial report without running a model', async ({ page }) => {
+  const api = await mockBatchApi(page, { saved: true });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('/serial-batches/batch/analysis');
+  const workspace = page.getByRole('main', { name: 'Batch anomaly detection', exact: true });
+  await expect(workspace.getByRole('button', { name: 'Run batch analysis', exact: true })).toBeEnabled({ timeout: 30_000 });
+  await expect(workspace.getByRole('columnheader', { name: 'Coverage', exact: true })).toBeVisible();
+  const row = workspace.getByRole('row').filter({ hasText: 'SN-001' });
+  await expect(row).toContainText('1/2 evaluated tests');
+  await expect(row).toContainText('Current test: 1/1');
+  await row.getByRole('link', { name: 'Current test', exact: true }).click();
+  const report = page.getByRole('main', { name: 'Batch anomaly report', exact: true });
+  await expect(report.getByText(/Serial Number: SN-001/)).toBeVisible({ timeout: 30_000 });
+  const chart = report.getByRole('img', { name: 'Current test signal and anomaly regions' });
+  await expect(chart.locator('canvas')).toBeVisible();
+  const box = (await chart.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.3, box.y + 180);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.6, box.y + 200, { steps: 5 });
+  await expect(report.locator('.anomaly-report-selection')).toBeVisible();
+  await page.mouse.up();
+  await expect(report.locator('.anomaly-report-selection')).toHaveCount(0);
+  await page.mouse.wheel(0, 120);
+  await page.screenshot({ path: test.info().outputPath('serial-report-desktop.png'), fullPage: true });
+  await report.getByRole('tab', { name: 'Other test', exact: true }).click();
+  await expect(report.getByRole('status')).toContainText('No model is configured');
+  await report.getByRole('button', { name: 'Back to dashboard', exact: true }).click();
+  await workspace.getByRole('row').filter({ hasText: 'SN-002' }).getByRole('link', { name: 'Open report', exact: true }).click();
+  await expect(report.getByText(/Serial Number: SN-002/)).toBeVisible();
+  await page.reload();
+  await expect(report.getByText(/Serial Number: SN-002/)).toBeVisible({ timeout: 30_000 });
+  expect(api.posts).toHaveLength(0);
+  expect(errors).toEqual([]);
 });
