@@ -293,8 +293,8 @@ are protected from deletion; explicitly deleting an analysis removes its windows
 Database constraints reject invalid bounds, non-finite scores/rates/thresholds,
 duplicate windows and inconsistent status/timestamp combinations.
 
-This step is synchronous. A killed process or database outage can leave a running
-record; background workers and interruption recovery are later steps.
+This single-analysis entry is synchronous. Batch execution below adds a durable
+queue and conservative interruption recovery for analyses belonging to a batch job.
 Metadata snapshots preserve interpretation of existing results, without
 promising identical stochastic reconstructions on a later run.
 
@@ -353,8 +353,60 @@ test, execution and section order, with saved analysis IDs where available;
 An optional `on_progress(completed, total)` callback runs on the calling thread.
 Counts include skipped items; callback errors are logged without stopping work.
 Call outside database transactions. This is a blocking backend service over data
-already imported into the database. A batch HTTP endpoint, durable parent job and
-batch UI are not added by this step; it does not read a local DAT folder directly.
+already imported into the database. The batch UI uses the durable queue below;
+the service does not read a local DAT folder directly.
+
+## Batch queue and interface
+
+The **Anomaly detection** action on the batch-details page selects one test or
+all tests. It starts a background request, polls progress and shows saved results
+by serial, test and section. Users can search serials, filter anomaly/normal/not
+assessed rows and expand existing window results in the app. Closing the panel
+does not cancel execution. History is fetched again when it opens.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/batch-analysis-runs/` | Queue `{ "batch": "<uuid>", "test": null }`, or select a test-definition UUID; returns `202` and `Location`. |
+| `GET /api/batch-analysis-runs/?batch=<uuid>` | Paginated history for an explicit batch. |
+| `GET /api/batch-analysis-runs/options/?batch=<uuid>` | Test choices belonging to the batch's device types, including missing expected tests. |
+| `GET /api/batch-analysis-runs/{id}/` | State and completed/failed/skipped item counts. |
+| `GET /api/batch-analysis-runs/{id}/items/` | Paginated rows; optional serial `search` and `decision=anomaly`, `normal` or `unassessed`. |
+
+`BatchAnalysisRun` records scope, requesting user, worker limit, timestamps and
+lease. `BatchAnalysisTask` saves ordered planned rows and their display labels.
+An optional one-to-one link from `AnalysisRun.batch_task` correlates a committed
+analysis even if its coordinator stops before updating the task. Existing single
+analysis history remains unchanged. Counts describe section/configuration tasks,
+not serials. `completed` means processing finished; skipped/failed rows are never
+classified normal. No editable model settings or private file paths are exposed.
+
+One embedded coordinator starts with each ASGI/WSGI application process. It claims
+queued requests using PostgreSQL row locks with `skip_locked`, then uses the shared
+parallel executor/model cache. No external broker is required. Set the application
+setting/environment variable `ANALYSIS_BATCH_WORKERS` to control per-batch workers
+(default 4). Multiple web processes each have a coordinator and model cache; they
+can run different batches concurrently. The cache is not shared across processes.
+
+The full plan commits before execution. A partial unique constraint and a batch
+row lock permit only one queued/running request per batch; another POST returns
+`409` with its `job_id`. Polling/refreshing never creates requests or retries
+inference. History is read-only. Queue entries survive application restarts.
+
+The coordinator refreshes its lease during long analyses, at least every five
+seconds while waiting. After 120 seconds without a heartbeat (configurable through
+`ANALYSIS_BATCH_LEASE_SECONDS` in Django settings), an abandoned request becomes
+`interrupted`. Committed analyses reconcile their task status; unfinished work is
+marked interrupted and is not automatically replayed. A user can review saved
+results and explicitly start another request. A fatal coordinator error marks the
+request failed and preserves completed work. This is not an automatic retry system.
+
+Reads require `algorithms.view_batchanalysisrun` and
+`devices.view_measurementbatch`; item reads also require
+`algorithms.view_batchanalysistask`. Creation additionally requires
+`algorithms.add_batchanalysisrun`, `algorithms.add_analysisrun`,
+`algorithms.view_analysisrun`, `algorithms.view_sectionmodelconfig` and
+`devices.view_testrun`, plus item-read permission. Sessions and CSRF follow the
+existing API. Run migrations before starting the updated backend.
 
 ## Analysis API
 

@@ -1,0 +1,16 @@
+.batch-analysis-run-controls, .batch-analysis-filters, .batch-analysis-progress, .batch-analysis-counts {
+  display: flex; align-items: center; gap: 12px; min-width: 0;
+}
+.batch-analysis-progress { flex-wrap: wrap; }
+.batch-analysis-progress > span:last-child { margin-left: auto; color: #667085; }
+.batch-analysis-counts { margin: 4px 0 18px; flex-wrap: wrap; color: #667085; font-size: 12px; }
+.batch-analysis-filters { margin: 18px 0 12px; }
+.batch-analysis-filters > .ant-input-affix-wrapper { max-width: 280px; }
+.batch-analysis-filters > .ant-select { min-width: 155px; }
+.batch-analysis-results .ant-alert { margin-bottom: 12px; }
+.batch-analysis-results .ant-table-expanded-row > .ant-table-cell { padding: 20px !important; }
+@media (max-width: 540px) {
+  .batch-analysis-run-controls, .batch-analysis-filters { flex-wrap: wrap; }
+  .batch-analysis-run-controls .analysis-selector { flex-basis: 100%; }
+  .batch-analysis-run-controls > .ant-btn { margin-left: auto; }
+}

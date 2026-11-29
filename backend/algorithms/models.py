@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models
@@ -236,6 +237,80 @@ class SectionModelInput(models.Model):
         return self.feature_name
 
 
+class BatchAnalysisRun(models.Model):
+    """A durable request to analyze an imported batch, independently of HTTP."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        RUNNING = "running", "Running"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+        INTERRUPTED = "interrupted", "Interrupted"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    batch = models.ForeignKey("devices.MeasurementBatch", on_delete=models.PROTECT, related_name="analysis_jobs")
+    test = models.ForeignKey("devices.TestDefinition", on_delete=models.PROTECT, null=True, blank=True)
+    test_name = models.TextField(blank=True)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    max_workers = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    heartbeat_at = models.DateTimeField(null=True, blank=True)
+    run_token = models.UUIDField(null=True, blank=True, editable=False)
+
+    class Meta:
+        db_table = "batch_analysis_runs"
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["batch", "-created_at"], name="batch_analysis_created_idx"),
+            models.Index(fields=["status", "created_at"], name="batch_analysis_queue_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["batch"], condition=models.Q(status__in=["queued", "running"]), name="batch_analysis_one_active",
+            ),
+            models.CheckConstraint(condition=models.Q(max_workers__gt=0), name="batch_analysis_workers_positive"),
+            models.CheckConstraint(condition=models.Q(status__in=["queued", "running", "completed", "failed", "interrupted"]), name="batch_analysis_status_valid"),
+        ]
+
+
+class BatchAnalysisTask(models.Model):
+    """One planned section, or a missing/unconfigured test, with saved labels."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RUNNING = "running", "Running"
+        SUCCEEDED = "succeeded", "Succeeded"
+        FAILED = "failed", "Failed"
+        MISSING_TEST = "missing_test", "Missing test"
+        UNCONFIGURED = "unconfigured", "Unconfigured"
+        INTERRUPTED = "interrupted", "Interrupted"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    job = models.ForeignKey(BatchAnalysisRun, on_delete=models.CASCADE, related_name="items")
+    position = models.PositiveIntegerField()
+    device_run = models.ForeignKey("devices.DeviceRun", on_delete=models.PROTECT)
+    serial_number = models.CharField(max_length=128)
+    test = models.ForeignKey("devices.TestDefinition", on_delete=models.PROTECT)
+    test_name = models.TextField()
+    test_run = models.ForeignKey("devices.TestRun", on_delete=models.PROTECT, null=True, blank=True)
+    config = models.ForeignKey(SectionModelConfig, on_delete=models.PROTECT, null=True, blank=True)
+    section_name = models.CharField(max_length=160, blank=True)
+    config_name = models.CharField(max_length=160, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices)
+    error_message = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        db_table = "batch_analysis_tasks"
+        ordering = ["position"]
+        constraints = [
+            models.UniqueConstraint(fields=["job", "position"], name="batch_analysis_task_position"),
+            models.CheckConstraint(condition=models.Q(status__in=["pending", "running", "succeeded", "failed", "missing_test", "unconfigured", "interrupted"]), name="batch_analysis_task_status"),
+        ]
+
+
 class AnalysisRun(models.Model):
     """One analysis attempt, preserving the settings actually used at execution.
 
@@ -250,6 +325,9 @@ class AnalysisRun(models.Model):
         FAILED = "failed", "Failed"
 
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    batch_task = models.OneToOneField(
+        BatchAnalysisTask, on_delete=models.PROTECT, related_name="analysis", null=True, blank=True,
+    )
     test_run = models.ForeignKey("devices.TestRun", on_delete=models.PROTECT, related_name="analysis_runs")
     config = models.ForeignKey(SectionModelConfig, on_delete=models.PROTECT, related_name="analysis_runs")
     model_version = models.ForeignKey(ModelVersion, on_delete=models.PROTECT, related_name="analysis_runs")

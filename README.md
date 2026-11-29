@@ -19,6 +19,8 @@ The serial-details toolbar plots the selected test's signals in a zoomable dialo
 
 The serial-details **Anomaly detection** action runs a configured section of the selected test and shows saved analysis history, anomaly counts, thresholds, and paginated window results. Execution settings come from the database; users can filter the results without rerunning the model.
 
+The batch-details **Anomaly detection** action queues one selected test or all tests across the batch. Parallel analysis reuses loaded models. Progress and results remain available after closing the panel; users can search serials, filter decisions and expand each section's saved window results inside the app.
+
 Development proceeds in small, explained steps, keeping the code simple, readable, and maintainable.
 
 See [backend development](backend/README.md) for test organization and commands.

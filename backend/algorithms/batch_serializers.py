@@ -1,0 +1,61 @@
+from collections.abc import Mapping
+
+from rest_framework import serializers
+
+from algorithms.models import BatchAnalysisRun, BatchAnalysisTask
+from devices.models import MeasurementBatch, TestDefinition
+
+
+class BatchAnalysisRequestSerializer(serializers.Serializer):
+    batch = serializers.PrimaryKeyRelatedField(queryset=MeasurementBatch.objects.only("id"), pk_field=serializers.UUIDField())
+    test = serializers.PrimaryKeyRelatedField(
+        queryset=TestDefinition.objects.only("id"), pk_field=serializers.UUIDField(), required=False, allow_null=True,
+    )
+
+    def to_internal_value(self, data):
+        if isinstance(data, Mapping):
+            unknown = set(data) - set(self.fields)
+            if unknown:
+                raise serializers.ValidationError({name: ["Unexpected field."] for name in sorted(unknown)})
+        return super().to_internal_value(data)
+
+
+class BatchAnalysisRunSerializer(serializers.ModelSerializer):
+    total_count = serializers.IntegerField(read_only=True)
+    completed_count = serializers.IntegerField(read_only=True)
+    failed_count = serializers.IntegerField(read_only=True)
+    skipped_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = BatchAnalysisRun
+        fields = ("id", "batch", "test", "test_name", "status", "created_at", "started_at", "finished_at",
+                  "total_count", "completed_count", "failed_count", "skipped_count")
+        read_only_fields = fields
+
+
+class BatchAnalysisTaskSerializer(serializers.ModelSerializer):
+    analysis_id = serializers.UUIDField(source="analysis.id", read_only=True, default=None)
+    threshold = serializers.FloatField(source="analysis.threshold", read_only=True, default=None)
+    window_count = serializers.IntegerField(read_only=True)
+    anomaly_count = serializers.IntegerField(read_only=True)
+    decision = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BatchAnalysisTask
+        fields = ("id", "device_run", "serial_number", "test_name", "section_name", "config_name", "status",
+                  "analysis_id", "threshold", "window_count", "anomaly_count", "decision", "error_message")
+        read_only_fields = fields
+
+    def get_decision(self, instance):
+        if instance.status == "succeeded" and instance.window_count > 0:
+            return "anomaly" if instance.anomaly_count else "normal"
+        return "unassessed"
+
+
+class BatchAnalysisItemsQuerySerializer(serializers.Serializer):
+    search = serializers.CharField(required=False, max_length=128)
+    decision = serializers.ChoiceField(choices=["anomaly", "normal", "unassessed"], required=False)
+
+
+class BatchAnalysisOptionsQuerySerializer(serializers.Serializer):
+    batch = serializers.PrimaryKeyRelatedField(queryset=MeasurementBatch.objects.only("id"), pk_field=serializers.UUIDField())

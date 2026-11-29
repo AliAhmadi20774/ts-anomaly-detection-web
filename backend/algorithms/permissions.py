@@ -14,3 +14,20 @@ class AnalysisPermissions(ModelPermissions):
         if view.action == "windows":
             return request.user.has_perm("algorithms.view_windowresult")
         return True
+
+
+class BatchAnalysisPermissions(ModelPermissions):
+    def has_permission(self, request, view):
+        if not super().has_permission(request, view):
+            return False
+        if not request.user.has_perm("devices.view_measurementbatch"):
+            return False
+        if view.action == "create":
+            return request.user.has_perms((
+                "algorithms.view_batchanalysisrun", "algorithms.view_batchanalysistask",
+                "algorithms.add_analysisrun", "algorithms.view_analysisrun",
+                "algorithms.view_sectionmodelconfig", "devices.view_testrun",
+            ))
+        if view.action == "items":
+            return request.user.has_perm("algorithms.view_batchanalysistask")
+        return True

@@ -215,7 +215,7 @@ def _settings_snapshot(config, bindings) -> dict:
     })
 
 
-def run_analysis(test_run_id, config_id, *, model_cache: ModelCache = shared_model_cache) -> AnalysisRun:
+def run_analysis(test_run_id, config_id, *, model_cache: ModelCache = shared_model_cache, batch_task_id=None) -> AnalysisRun:
     """Execute and persist one analysis attempt using a single settings snapshot.
 
     Call under autocommit, outside request/caller-owned transactions. The running
@@ -234,6 +234,7 @@ def run_analysis(test_run_id, config_id, *, model_cache: ModelCache = shared_mod
         raise RuntimeError("run_analysis must be called outside a database transaction.")
     test_run, config, bindings = _read_configuration(test_run_id, config_id)
     analysis = AnalysisRun(
+        batch_task_id=batch_task_id,
         test_run=test_run, config=config, model_version=config.model_version,
         threshold=config.threshold, source_sample_rate_hz=test_run.sample_rate_hz,
         settings_snapshot=_settings_snapshot(config, bindings),

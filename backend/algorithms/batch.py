@@ -13,7 +13,7 @@ from django.db import close_old_connections, connections, transaction
 
 from algorithms.inference import AnalysisExecutionError, run_analysis
 from algorithms.model_cache import ModelCache, model_cache as shared_model_cache
-from algorithms.models import SectionModelConfig
+from algorithms.models import BatchAnalysisTask, SectionModelConfig
 from devices.models import DeviceRun, MeasurementBatch, TestDefinition, TestRun
 
 
@@ -32,6 +32,7 @@ class BatchAnalysisItem:
     analysis_run_id: UUID | None = None
     status: Literal["pending", "succeeded", "failed", "missing_test", "unconfigured"] = "pending"
     error_message: str = ""
+    batch_task_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +98,13 @@ def _execute(item: BatchAnalysisItem, model_cache: ModelCache) -> BatchAnalysisI
     """Own this thread's DB connections and pass only record IDs to inference."""
     try:
         close_old_connections()
-        analysis = run_analysis(item.test_run_id, item.config_id, model_cache=model_cache)
+        if item.batch_task_id is not None:
+            claimed = BatchAnalysisTask.objects.filter(
+                pk=item.batch_task_id, status="pending", job__status="running",
+            ).update(status="running")
+            if not claimed:
+                return replace(item, status="failed", error_message="This batch task is no longer active.")
+        analysis = run_analysis(item.test_run_id, item.config_id, model_cache=model_cache, batch_task_id=item.batch_task_id)
         return replace(item, analysis_run_id=analysis.pk, status="succeeded")
     except AnalysisExecutionError as error:
         return replace(item, analysis_run_id=error.analysis_run_id, status="failed", error_message="Analysis execution failed.")
@@ -136,6 +143,16 @@ def run_batch_analysis(
         raise RuntimeError("run_batch_analysis must be called outside a database transaction.")
     batch = MeasurementBatch.objects.get(pk=batch_id)
     items = _plan(batch, test_id)
+    return execute_batch_plan(batch.pk, items, max_workers=max_workers, model_cache=model_cache, on_progress=on_progress)
+
+
+def execute_batch_plan(
+    batch_id: UUID, items: list[BatchAnalysisItem], *, max_workers: int,
+    model_cache: ModelCache = shared_model_cache,
+    on_progress: Callable[[int, int], None] | None = None,
+    on_item_finished: Callable[[BatchAnalysisItem], None] | None = None,
+) -> BatchAnalysisResult:
+    """Execute an already planned batch; persistence callbacks must succeed."""
     jobs = iter((index, item) for index, item in enumerate(items) if item.status == "pending")
     completed = sum(item.status != "pending" for item in items)
 
@@ -149,7 +166,7 @@ def run_batch_analysis(
     progress()
     worker_count = min(max_workers, len(items) - completed)
     if worker_count == 0:
-        return BatchAnalysisResult(batch.pk, tuple(items))
+        return BatchAnalysisResult(batch_id, tuple(items))
     with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="batch-analysis") as executor:
         pending = {}
 
@@ -162,11 +179,15 @@ def run_batch_analysis(
         for _ in range(worker_count):
             submit_next()
         while pending:
-            finished, _ = wait(pending, return_when=FIRST_COMPLETED)
+            finished, _ = wait(pending, timeout=5, return_when=FIRST_COMPLETED)
+            if not finished:
+                progress()  # Keep a durable job's lease alive during long inference.
             for future in finished:
                 index = pending.pop(future)
                 items[index] = future.result()
+                if on_item_finished is not None:
+                    on_item_finished(items[index])
                 completed += 1
                 progress()
                 submit_next()
-    return BatchAnalysisResult(batch.pk, tuple(items))
+    return BatchAnalysisResult(batch_id, tuple(items))

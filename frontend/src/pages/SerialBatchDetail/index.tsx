@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { type MeasurementBatch, measurementBatches } from '@/services/measurementBatches';
 import { formatTehranDateTime } from '@/utils/dateTime';
 import './index.css';
+import BatchAnalysis from './BatchAnalysis';
 
 export default function SerialBatchDetailPage() {
   const { batchId } = useParams<{ batchId: string }>();
@@ -68,7 +69,7 @@ export default function SerialBatchDetailPage() {
           <section className="batch-detail-panel" aria-label="Serial numbers">
             <div className="batch-detail-panel-header">
               <div><h2>Serial numbers</h2><p>Each serial has its own tests and signals.</p></div>
-              <span className="batch-detail-count">{batch.devices.length}</span>
+              <div className="batch-analysis-run-controls"><BatchAnalysis key={batch.id} batchId={batch.id} /><span className="batch-detail-count">{batch.devices.length}</span></div>
             </div>
             {batch.devices.length > 0 && <div className="batch-detail-search">
               <Input aria-label="Find a serial" placeholder="Find a serial" prefix={<SearchOutlined />}

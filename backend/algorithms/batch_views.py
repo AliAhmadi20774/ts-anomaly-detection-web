@@ -1,0 +1,108 @@
+import logging
+
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import DatabaseError, transaction
+from django.db.models import Count, Q
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
+from django_filters import rest_framework as filters
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import JSONParser
+from rest_framework.response import Response
+from rest_framework.reverse import reverse
+from rest_framework.viewsets import ReadOnlyModelViewSet
+
+from algorithms.batch_jobs import BatchAlreadyRunning, create_batch_job
+from algorithms.batch_serializers import (
+    BatchAnalysisItemsQuerySerializer, BatchAnalysisOptionsQuerySerializer, BatchAnalysisRequestSerializer,
+    BatchAnalysisRunSerializer, BatchAnalysisTaskSerializer,
+)
+from algorithms.models import BatchAnalysisRun
+from algorithms.permissions import BatchAnalysisPermissions
+from algorithms.views import AnalysisPagination
+from devices.models import TestDefinition
+
+
+logger = logging.getLogger(__name__)
+
+
+class BatchAnalysisFilter(filters.FilterSet):
+    batch = filters.UUIDFilter(required=True)
+
+    class Meta:
+        model = BatchAnalysisRun
+        fields = ["batch"]
+
+
+@method_decorator([transaction.non_atomic_requests, never_cache], name="dispatch")
+class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
+    queryset = BatchAnalysisRun.objects.all()
+    serializer_class = BatchAnalysisRunSerializer
+    permission_classes = [BatchAnalysisPermissions]
+    parser_classes = [JSONParser]
+    pagination_class = AnalysisPagination
+    filter_backends = [DjangoFilterBackend]
+    filterset_class = BatchAnalysisFilter
+
+    def get_queryset(self):
+        return super().get_queryset().annotate(
+            total_count=Count("items"),
+            completed_count=Count("items", filter=~Q(items__status__in=["pending", "running"])),
+            failed_count=Count("items", filter=Q(items__status__in=["failed", "interrupted"])),
+            skipped_count=Count("items", filter=Q(items__status__in=["missing_test", "unconfigured"])),
+        ).order_by("-created_at", "-id")
+
+    def filter_queryset(self, queryset):
+        return super().filter_queryset(queryset) if self.action == "list" else queryset
+
+    def create(self, request):
+        serializer = BatchAnalysisRequestSerializer(data=request.data)
+        try:
+            serializer.is_valid(raise_exception=True)
+            data = serializer.validated_data
+            test = data.get("test")
+            job = create_batch_job(data["batch"].pk, test.pk if test else None, request.user)
+        except BatchAlreadyRunning as error:
+            return Response({"detail": str(error), "job_id": str(error.job_id)}, status=409)
+        except DjangoValidationError as error:
+            raise ValidationError({"test": error.messages}) from error
+        except DatabaseError:
+            logger.exception("Batch analysis could not be queued.")
+            return Response({"detail": "Batch analysis service is temporarily unavailable."}, status=503)
+        output = self.get_serializer(self.get_queryset().get(pk=job.pk))
+        return Response(output.data, status=202, headers={
+            "Location": reverse("batch-analysis-run-detail", args=[job.pk], request=request),
+        })
+
+    @action(detail=False, methods=["get"])
+    def options(self, request):
+        query = BatchAnalysisOptionsQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        tests = TestDefinition.objects.filter(
+            device_type__device_runs__batch=query.validated_data["batch"],
+        ).distinct().order_by("name", "id").values("id", "name")
+        return Response({"tests": list(tests)})
+
+    @action(detail=True, methods=["get"])
+    def items(self, request, pk=None):
+        job = self.get_object()
+        query = BatchAnalysisItemsQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        items = job.items.select_related("analysis").defer("analysis__settings_snapshot", "analysis__error_message").annotate(
+            window_count=Count("analysis__windows"),
+            anomaly_count=Count("analysis__windows", filter=Q(analysis__windows__status="anomaly")),
+        ).order_by("position")
+        data = query.validated_data
+        if "search" in data:
+            items = items.filter(serial_number__icontains=data["search"])
+        if data.get("decision") == "anomaly":
+            items = items.filter(status="succeeded", anomaly_count__gt=0)
+        elif data.get("decision") == "normal":
+            items = items.filter(status="succeeded", anomaly_count=0, window_count__gt=0)
+        elif data.get("decision") == "unassessed":
+            items = items.exclude(status="succeeded", window_count__gt=0)
+        page = self.paginate_queryset(items)
+        output = BatchAnalysisTaskSerializer(page, many=True)
+        return self.get_paginated_response(output.data)

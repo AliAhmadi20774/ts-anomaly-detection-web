@@ -1,0 +1,263 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.db import DatabaseError, connections
+from django.urls import reverse
+from django.utils import timezone
+from rest_framework.test import APIClient, APITransactionTestCase
+import torch
+
+from algorithms.batch_jobs import interrupt_stale_jobs, process_next_job
+from algorithms.model_cache import model_cache
+from algorithms.models import (
+    Algorithm, AnalysisRun, BatchAnalysisRun, BatchAnalysisTask, ModelVersion,
+    SectionModelConfig, SectionModelInput, TestSection, WindowResult,
+)
+from devices.models import DeviceRun, DeviceType, MeasurementBatch, SignalDefinition, SignalTrace, TestDefinition, TestRun
+
+
+class BatchAnalysisApiTests(APITransactionTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        threads = torch.get_num_threads()
+        torch.set_num_threads(1)
+        cls.addClassCleanup(torch.set_num_threads, threads)
+
+    def setUp(self):
+        model_cache.clear()
+        self.addCleanup(model_cache.clear)
+        self.admin = get_user_model().objects.create_superuser(username="batch-api-admin")
+        self.reader = get_user_model().objects.create_user(username="batch-api-reader")
+        self.device = DeviceType.objects.create(name="Device")
+        self.test = TestDefinition.objects.create(name="Current test", device_type=self.device, sample_rate_hz=1000)
+        self.other = TestDefinition.objects.create(name="Other test", device_type=self.device, sample_rate_hz=1000)
+        self.batch = MeasurementBatch.objects.create(recorded_by=self.admin)
+        self.signal = SignalDefinition.objects.create(test=self.test, name="current_a")
+        self.runs = []
+        for index in range(2):
+            serial = DeviceRun.objects.create(batch=self.batch, device_type=self.device, serial_number=f"SN-00{index + 1}")
+            run = TestRun.objects.create(test=self.test, device_run=serial, recorded_by=self.admin)
+            SignalTrace.objects.create(test_run=run, signal_definition=self.signal, samples=[1, 2, 3, 4])
+            self.runs.append(run)
+        TestRun.objects.create(test=self.other, device_run=self.runs[0].device_run, recorded_by=self.admin)
+        algorithm, _ = Algorithm.objects.get_or_create(key="lstm_ae", defaults={"name": "LSTM Autoencoder"})
+        version = ModelVersion.objects.create(
+            algorithm=algorithm, version=1, architecture_params={"hidden_size": 2, "num_layers": 1, "dropout": 0},
+            input_spec={"features": ["current_a"], "sample_rate_hz": 1000},
+            preprocessing={"schema_version": 1, "steps": [{"type": "window", "size": 2, "tail": "drop"}]},
+        )
+        section = TestSection.objects.create(test=self.test, name="Start", position=0, start_sample=0, end_sample=4)
+        self.config = SectionModelConfig.objects.create(
+            section=section, model_version=version, name="Current", threshold=2.5,
+            stride=1, batch_size=2, inference_params={"reconstruction_repeats": 2},
+        )
+        SectionModelInput.objects.create(config=self.config, feature_name="current_a", signal=self.signal)
+        self.runtime = SimpleNamespace(algorithm_key="lstm_ae", features=("current_a",), predict=self.predict)
+        self.url = reverse("batch-analysis-run-list")
+        self.client.force_authenticate(self.admin)
+
+    @staticmethod
+    def predict(data, *, reconstruction_repeats):
+        return SimpleNamespace(scores=torch.tensor(data, dtype=torch.float64).square().mean(dim=(1, 2)), reconstruction_repeats=reconstruction_repeats)
+
+    def create_job(self, test=None):
+        response = self.client.post(self.url, {"batch": str(self.batch.pk), "test": str(test) if test else None}, format="json")
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertEqual(response.data["status"], "queued")
+        return BatchAnalysisRun.objects.get(pk=response.data["id"])
+
+    def execute(self):
+        with patch("algorithms.inference.load_model", return_value=self.runtime) as load:
+            self.assertTrue(process_next_job())
+        return load
+
+    def grant(self, *permissions):
+        for permission in permissions:
+            app, code = permission.split(".", 1)
+            self.reader.user_permissions.add(Permission.objects.get(content_type__app_label=app, codename=code))
+        self.reader = get_user_model().objects.get(pk=self.reader.pk)
+        self.client.force_authenticate(self.reader)
+
+    def test_post_only_queues_then_worker_persists_linked_results_and_progress(self):
+        with patch("algorithms.inference.load_model") as load:
+            job = self.create_job()
+        load.assert_not_called()
+        self.assertEqual(AnalysisRun.objects.count(), 0)
+        self.assertEqual(job.items.count(), 4)
+        self.execute().assert_called_once()
+        detail = self.client.get(reverse("batch-analysis-run-detail", args=[job.pk]))
+        self.assertEqual((detail.data["status"], detail.data["completed_count"], detail.data["total_count"]), ("completed", 4, 4))
+        self.assertEqual((detail.data["failed_count"], detail.data["skipped_count"]), (0, 2))
+        self.assertEqual(AnalysisRun.objects.count(), 2)
+        self.assertTrue(all(run.batch_task_id for run in AnalysisRun.objects.all()))
+        self.assertEqual(WindowResult.objects.count(), 6)
+        self.assertIn("no-store", detail["Cache-Control"])
+
+    def test_selected_test_and_available_choices_are_scoped_to_batch_device(self):
+        job = self.create_job(self.test.pk)
+        self.assertEqual(job.test_name, "Current test")
+        self.assertEqual(job.items.count(), 2)
+        self.assertEqual(set(job.items.values_list("test_id", flat=True)), {self.test.pk})
+        foreign_device = DeviceType.objects.create(name="Foreign device")
+        TestDefinition.objects.create(name="Foreign test", device_type=foreign_device, sample_rate_hz=1000)
+        choices = self.client.get(reverse("batch-analysis-run-options"), {"batch": self.batch.pk})
+        self.assertEqual([test["name"] for test in choices.data["tests"]], ["Current test", "Other test"])
+        self.assertEqual(self.client.get(reverse("batch-analysis-run-options")).status_code, 400)
+
+    def test_repeated_click_is_rejected_without_duplicate_plans(self):
+        job = self.create_job()
+        duplicate = self.client.post(self.url, {"batch": str(self.batch.pk)}, format="json")
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertEqual(duplicate.data["job_id"], str(job.pk))
+        self.assertEqual((BatchAnalysisRun.objects.count(), BatchAnalysisTask.objects.count()), (1, 4))
+        self.execute()
+        self.create_job()
+        self.assertEqual(BatchAnalysisRun.objects.count(), 2)
+
+    def test_individual_failures_and_skips_are_never_classified_normal(self):
+        SignalTrace.objects.filter(test_run=self.runs[1]).delete()
+        job = self.create_job()
+        self.execute()
+        url = reverse("batch-analysis-run-items", args=[job.pk])
+        all_items = self.client.get(url).data["results"]
+        self.assertEqual([item["decision"] for item in all_items].count("anomaly"), 1)
+        self.assertEqual([item["decision"] for item in all_items].count("unassessed"), 3)
+        self.assertEqual(self.client.get(url, {"decision": "normal"}).data["count"], 0)
+        self.assertEqual(self.client.get(url, {"decision": "unassessed"}).data["count"], 3)
+        self.assertEqual(self.client.get(url, {"search": "sn-002"}).data["count"], 2)
+        failed = next(item for item in all_items if item["status"] == "failed")
+        self.assertIsNotNone(failed["analysis_id"])
+        self.assertEqual(failed["window_count"], 0)
+        self.assertNotIn("settings_snapshot", failed)
+
+    def test_paginated_items_expose_saved_thresholds_and_no_private_metadata(self):
+        job = self.create_job()
+        self.execute()
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100)
+        url = reverse("batch-analysis-run-items", args=[job.pk])
+        first = self.client.get(url, {"page_size": 2})
+        second = self.client.get(url, {"page_size": 2, "page": 2})
+        self.assertEqual((first.data["count"], len(first.data["results"]), len(second.data["results"])), (4, 2, 2))
+        analyzed = self.client.get(url, {"decision": "anomaly"}).data["results"]
+        self.assertTrue(all(item["threshold"] == 2.5 and item["anomaly_count"] == 2 for item in analyzed))
+        self.assertEqual(self.client.get(url, {"decision": "bad"}).status_code, 400)
+
+    def test_history_reads_and_page_reopening_never_start_or_repeat_execution(self):
+        job = self.create_job()
+        with patch("algorithms.batch_jobs.execute_batch_plan") as execute:
+            for url in (reverse("batch-analysis-run-detail", args=[job.pk]), reverse("batch-analysis-run-items", args=[job.pk])):
+                self.assertEqual(self.client.get(url).status_code, 200)
+            self.assertEqual(self.client.get(self.url, {"batch": self.batch.pk}).data["count"], 1)
+            execute.assert_not_called()
+        self.assertEqual(self.client.get(self.url).status_code, 400)
+        self.assertEqual(self.client.get(self.url, {"batch": uuid4()}).data["count"], 0)
+        self.assertEqual(AnalysisRun.objects.count(), 0)
+
+    def test_two_coordinators_cannot_claim_the_same_job(self):
+        self.create_job(self.test.pk)
+
+        def process():
+            try:
+                return process_next_job()
+            finally:
+                connections.close_all()
+
+        with patch("algorithms.inference.load_model", return_value=self.runtime) as load, ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(lambda _: process(), range(2)))
+        self.assertEqual(sorted(results), [False, True])
+        self.assertEqual(AnalysisRun.objects.count(), 2)
+        load.assert_called_once()
+
+    def test_stale_running_job_is_interrupted_without_replaying_completed_work(self):
+        job = self.create_job(self.test.pk)
+        self.execute()
+        task = job.items.first()
+        BatchAnalysisRun.objects.filter(pk=job.pk).update(status="running", heartbeat_at=timezone.now() - timedelta(minutes=10))
+        BatchAnalysisTask.objects.filter(pk=task.pk).update(status="running")
+        AnalysisRun.objects.filter(batch_task=task).update(status="running", finished_at=None)
+        with patch("algorithms.inference.load_model") as load:
+            interrupt_stale_jobs()
+            self.assertFalse(process_next_job())
+        load.assert_not_called()
+        job.refresh_from_db()
+        task.refresh_from_db()
+        self.assertEqual((job.status, task.status), ("interrupted", "interrupted"))
+        self.assertEqual(AnalysisRun.objects.count(), 2)
+        self.assertEqual(job.items.filter(status="succeeded").count(), 1)
+
+    def test_fatal_coordinator_failure_finishes_job_without_exposing_diagnostics(self):
+        job = self.create_job()
+        with patch("algorithms.batch_jobs.execute_batch_plan", side_effect=RuntimeError("Private /models/weights.bin")), self.assertLogs("algorithms.batch_jobs", level="ERROR"):
+            self.assertTrue(process_next_job())
+        job.refresh_from_db()
+        self.assertEqual(job.status, "failed")
+        items = self.client.get(reverse("batch-analysis-run-items", args=[job.pk]))
+        self.assertNotIn("Private", str(items.data))
+        self.assertEqual(job.items.filter(status="interrupted").count(), 2)
+
+    def test_recovery_reconciles_results_committed_before_the_task_status_update(self):
+        job = self.create_job(self.test.pk)
+        self.execute()
+        job.items.update(status="running")
+        BatchAnalysisRun.objects.filter(pk=job.pk).update(status="running", heartbeat_at=timezone.now() - timedelta(minutes=10))
+        interrupt_stale_jobs()
+        self.assertEqual(job.items.filter(status="succeeded").count(), 2)
+        self.assertEqual(AnalysisRun.objects.count(), 2)
+
+    def test_normal_filter_includes_successful_normal_tests_but_not_skips(self):
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100)
+        job = self.create_job()
+        self.execute()
+        normal = self.client.get(reverse("batch-analysis-run-items", args=[job.pk]), {"decision": "normal"})
+        self.assertEqual(normal.data["count"], 2)
+        self.assertTrue(all(item["status"] == "succeeded" and item["decision"] == "normal" for item in normal.data["results"]))
+
+    def test_snapshot_preserves_long_test_names_without_truncating(self):
+        name = "Physical measurement " * 20
+        TestDefinition.objects.filter(pk=self.test.pk).update(name=name)
+        job = self.create_job(self.test.pk)
+        self.assertEqual(job.test_name, name)
+        self.assertEqual(set(job.items.values_list("test_name", flat=True)), {name})
+
+    def test_permissions_readonly_history_and_authentication(self):
+        job = self.create_job()
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(self.url, {"batch": self.batch.pk}).status_code, 403)
+        self.grant("algorithms.view_batchanalysisrun", "devices.view_measurementbatch")
+        self.assertEqual(self.client.get(self.url, {"batch": self.batch.pk}).status_code, 200)
+        self.assertEqual(self.client.get(reverse("batch-analysis-run-items", args=[job.pk])).status_code, 403)
+        self.assertEqual(self.client.post(self.url, {"batch": str(self.batch.pk)}, format="json").status_code, 403)
+        self.grant("algorithms.view_batchanalysistask")
+        self.assertEqual(self.client.get(reverse("batch-analysis-run-items", args=[job.pk])).status_code, 200)
+
+    def test_invalid_post_fields_selection_and_missing_ids_are_rejected(self):
+        for data in ({}, {"batch": "bad"}, {"batch": str(uuid4())}, {"batch": str(self.batch.pk), "threshold": 0}, {"batch": str(self.batch.pk), "max_workers": 100}):
+            self.assertEqual(self.client.post(self.url, data, format="json").status_code, 400)
+        foreign_device = DeviceType.objects.create(name="Foreign")
+        test = TestDefinition.objects.create(name="Foreign", device_type=foreign_device, sample_rate_hz=1000)
+        self.assertEqual(self.client.post(self.url, {"batch": str(self.batch.pk), "test": str(test.pk)}, format="json").status_code, 400)
+        self.assertEqual(BatchAnalysisRun.objects.count(), 0)
+
+    def test_session_post_requires_csrf_and_history_is_readonly(self):
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(self.admin)
+        payload = {"batch": str(self.batch.pk)}
+        self.assertEqual(client.post(self.url, payload, format="json").status_code, 403)
+        client.get(reverse("auth-csrf"))
+        response = client.post(self.url, payload, format="json", HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value)
+        self.assertEqual(response.status_code, 202)
+        detail = reverse("batch-analysis-run-detail", args=[response.data["id"]])
+        for method in (self.client.patch, self.client.delete):
+            self.assertEqual(method(detail, {}, format="json").status_code, 405)
+
+    def test_database_failure_returns_service_unavailable(self):
+        with patch("algorithms.batch_views.create_batch_job", side_effect=DatabaseError("Private connection diagnostic")), self.assertLogs("algorithms.batch_views", level="ERROR"):
+            response = self.client.post(self.url, {"batch": str(self.batch.pk)}, format="json")
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("Private", str(response.data))

@@ -1,0 +1,109 @@
+import { Link } from '@umijs/max';
+import { Alert, Button, Input, Progress, Select, Spin, Table, Tag } from 'antd';
+import { type Key, useEffect, useState } from 'react';
+import { type BatchAnalysisItem, type BatchAnalysisJob, batchAnalyses } from '@/services/batchAnalyses';
+import type { Page } from '@/services/definitions';
+import AnalysisResults from '../SerialDetail/AnalysisResults';
+import '../SerialDetail/AnomalyAnalysis.css';
+
+export const batchStatus = { queued: 'Queued', running: 'Running', completed: 'Completed', failed: 'Failed', interrupted: 'Interrupted' };
+const itemStatus = { pending: 'Pending', running: 'Running', failed: 'Failed', missing_test: 'Missing test', unconfigured: 'No model', interrupted: 'Interrupted', succeeded: 'Not assessed' };
+export const isBatchActive = (job: BatchAnalysisJob) => job.status === 'queued' || job.status === 'running';
+
+export default function BatchJobResults({ id, batchId, refresh, canViewItems, canViewAnalysis, canViewWindows, onUpdate }: {
+  id: string; batchId: string; refresh: number; canViewItems: boolean; canViewAnalysis: boolean; canViewWindows: boolean;
+  onUpdate: (job: BatchAnalysisJob) => void;
+}) {
+  const [job, setJob] = useState<BatchAnalysisJob>();
+  const [error, setError] = useState<string>();
+  const [retry, setRetry] = useState(0);
+  const [tick, setTick] = useState(0);
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
+  const [decision, setDecision] = useState<string>();
+  const [items, setItems] = useState<Page<BatchAnalysisItem>>();
+  const [loading, setLoading] = useState(false);
+  const [itemsError, setItemsError] = useState<string>();
+  const [expanded, setExpanded] = useState<Key[]>([]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const result = await batchAnalyses.detail(id, controller.signal);
+        if (controller.signal.aborted) return;
+        setJob(result);
+        setError(undefined);
+        onUpdate(result);
+        setTick((value) => value + 1);
+        if (isBatchActive(result)) timer = setTimeout(poll, 2000);
+      } catch (failure) {
+        if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not load batch analysis.');
+      }
+    };
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [id, refresh, retry, onUpdate]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    if (!canViewItems) return () => controller.abort();
+    setLoading(true);
+    setItemsError(undefined);
+    batchAnalyses.items(id, page, search, decision, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setItems(result);
+    }).catch((failure) => {
+      if (!controller.signal.aborted) setItemsError(failure instanceof Error ? failure.message : 'Could not load batch results.');
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [id, page, search, decision, tick, canViewItems]);
+
+  const resultTag = (item: BatchAnalysisItem) => item.decision === 'anomaly' ? <Tag color="error">Anomaly</Tag>
+    : item.decision === 'normal' ? <Tag color="success">Normal</Tag>
+      : <Tag color={item.status === 'failed' || item.status === 'interrupted' ? 'error' : 'default'} title={item.error_message}>{itemStatus[item.status]}</Tag>;
+
+  return <section aria-label="Batch analysis results" className="batch-analysis-results">
+    {error && <Alert type="error" showIcon title={error} action={<Button size="small" onClick={() => setRetry((value) => value + 1)}>Retry</Button>} />}
+    {!job && !error && <Spin aria-label="Loading batch analysis" />}
+    {job && <>
+      <div className="batch-analysis-progress">
+        <strong>{job.test_name || 'All tests'}</strong>
+        <Tag color={isBatchActive(job) ? 'processing' : job.status === 'completed' ? 'default' : 'error'}>{batchStatus[job.status]}</Tag>
+        <span>{job.completed_count} / {job.total_count}</span>
+      </div>
+      <Progress percent={job.total_count ? Math.round(job.completed_count / job.total_count * 100) : job.status === 'completed' ? 100 : 0}
+        status={job.status === 'failed' || job.status === 'interrupted' ? 'exception' : isBatchActive(job) ? 'active' : 'normal'} showInfo={false} />
+      <div className="batch-analysis-counts"><span>Failed {job.failed_count}</span><span>Not configured / missing {job.skipped_count}</span></div>
+      {(job.status === 'failed' || job.status === 'interrupted') && <Alert type="warning" showIcon title="Execution stopped. Review the saved results before running again." />}
+      {job.status === 'completed' && job.total_count === 0 && <Alert type="info" title="No tests were available for analysis." />}
+    </>}
+    {canViewItems && <>
+      <div className="batch-analysis-filters">
+        <Input aria-label="Search analysis serials" placeholder="Find a serial" allowClear value={search}
+          onChange={(event) => { setSearch(event.target.value); setPage(1); setExpanded([]); }} />
+        <Select aria-label="Batch result filter" value={decision ?? 'all'}
+          options={[{ value: 'all', label: 'All results' }, { value: 'anomaly', label: 'Anomalies only' }, { value: 'normal', label: 'Normal only' }, { value: 'unassessed', label: 'Not assessed' }]}
+          onChange={(value) => { setDecision(value === 'all' ? undefined : value); setPage(1); setExpanded([]); }} />
+      </div>
+      {itemsError && <Alert type="error" showIcon title={itemsError} action={<Button size="small" onClick={() => setTick((value) => value + 1)}>Retry</Button>} />}
+      <Table<BatchAnalysisItem> rowKey="id" size="small" dataSource={items?.results ?? []} loading={loading}
+        scroll={{ x: 790 }} locale={{ emptyText: 'No matching results' }}
+        pagination={{ current: page, pageSize: 20, total: items?.count ?? 0, showSizeChanger: false, hideOnSinglePage: true,
+          onChange: (value) => { setPage(value); setExpanded([]); } }}
+        expandable={canViewAnalysis ? {
+          expandedRowKeys: expanded, onExpandedRowsChange: (keys) => setExpanded([...keys].slice(-1)),
+          rowExpandable: (item) => Boolean(item.analysis_id) && item.status !== 'running',
+          expandedRowRender: (item) => <AnalysisResults id={item.analysis_id!} refresh={0} canViewWindows={canViewWindows} />,
+        } : undefined}
+        columns={[
+          { title: 'Serial', dataIndex: 'serial_number', render: (value, item) => <Link to={`/serial-batches/${batchId}/serials/${item.device_run}`}>{value}</Link> },
+          { title: 'Test', dataIndex: 'test_name' },
+          { title: 'Section', render: (_, item) => item.section_name ? <span title={item.config_name}>{item.section_name}</span> : '—' },
+          { title: 'Result', render: (_, item) => resultTag(item) },
+          { title: 'Anomalous windows', render: (_, item) => item.status === 'succeeded' ? `${item.anomaly_count} / ${item.window_count}` : '—' },
+          { title: 'Threshold', dataIndex: 'threshold', render: (value) => value == null ? '—' : String(value) },
+        ]} />
+    </>}
+  </section>;
+}
