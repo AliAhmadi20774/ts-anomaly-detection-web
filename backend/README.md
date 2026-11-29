@@ -50,7 +50,8 @@ and list-based preprocessing remain CPU work; model inputs are transferred to
 GPU when the model is on GPU. `model.predict(data, reconstruction_repeats=10)`
 returns mean reconstruction and per-window MSE on that same device. The repeat
 count is a positive integer execution argument and is included in the returned
-result; no analysis results are persisted to the database yet. See
+result. Section analysis persists its execution settings and per-window scores
+in `AnalysisRun` and `WindowResult`. See
 [reconstruction and scoring](algorithms/README.md#lstm-ae-reconstruction-and-scoring)
 for the stochastic decoding policy and batch-level runtime boundary.
 

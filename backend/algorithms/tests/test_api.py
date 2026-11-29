@@ -303,10 +303,34 @@ class AnalysisApiTests(APITransactionTestCase):
 
     def test_saved_threshold_and_time_survive_live_setting_edits(self):
         analysis_id = self.create_analysis().data["id"]
-        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100)
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, name="Changed configuration")
+        TestSection.objects.filter(pk=self.config.section_id).update(name="Changed section")
         TestRun.objects.filter(pk=self.test_run.pk).update(sample_rate_hz=500)
         detail = self.client.get(reverse("analysis-run-detail", args=[analysis_id]))
         windows = self.client.get(reverse("analysis-run-windows", args=[analysis_id]))
         self.assertEqual(detail.data["threshold"], 2.5)
+        self.assertEqual((detail.data["section_name"], detail.data["config_name"]), ("Start", "Current"))
         self.assertEqual(windows.data["results"][0]["end_time_s"], 0.002)
         self.assertEqual(windows.data["results"][1]["status"], "anomaly")
+
+    def test_available_configurations_are_scoped_to_an_explicit_test(self):
+        url = reverse("section-model-config-list")
+        response = self.client.get(url, {"test": self.definition.pk})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["results"], [{
+            "id": str(self.config.pk), "name": "Current", "section_name": "Start",
+            "algorithm_name": self.version.algorithm.name, "model_version_number": 1,
+            "signal_names": ["current_a"],
+        }])
+        self.assertEqual(self.client.get(url, {"test": uuid4()}).data["count"], 0)
+        self.assertEqual(self.client.get(url).status_code, 400)
+        self.assertEqual(self.client.get(url, {"test": "invalid"}).status_code, 400)
+
+    def test_configuration_api_is_read_only_and_permission_controlled(self):
+        url = reverse("section-model-config-list")
+        self.assertEqual(self.client.post(url, {}, format="json").status_code, 405)
+        self.client.force_authenticate(self.reader)
+        self.assertEqual(self.client.get(url, {"test": self.definition.pk}).status_code, 403)
+        self.grant("algorithms.view_sectionmodelconfig")
+        self.assertEqual(self.client.get(url, {"test": self.definition.pk}).status_code, 200)
+        self.assertEqual(AnalysisRun.objects.count(), 0)

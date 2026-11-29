@@ -17,6 +17,8 @@ The Django and DRF backend, React frontend, PostgreSQL setup, health endpoint, a
 
 The serial-details toolbar plots the selected test's signals in a zoomable dialog. PDF and full Excel actions default to the selected test; their dropdown menus also export every test in the current serial. Full Excel includes metadata, each test's own parameter columns, and all raw signal samples in separate worksheets. Table Excel exports only the visible parameter table. Reports are generated in the frontend from cached measurement data; signal samples load on demand. PDF opens a print-ready report with parameter tables and signal charts; choose **Save as PDF** in the browser's print dialog.
 
+The serial-details **Anomaly detection** action runs a configured section of the selected test and shows saved analysis history, anomaly counts, thresholds, and paginated window results. Execution settings come from the database; users can filter the results without rerunning the model.
+
 Development proceeds in small, explained steps, keeping the code simple, readable, and maintainable.
 
 See [backend development](backend/README.md) for test organization and commands.

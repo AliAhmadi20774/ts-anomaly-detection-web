@@ -2,7 +2,7 @@ import logging
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django_filters.rest_framework import DjangoFilterBackend
@@ -18,9 +18,10 @@ from rest_framework.viewsets import ReadOnlyModelViewSet
 from algorithms.inference import AnalysisExecutionError, run_analysis
 from algorithms.models import AnalysisRun, SectionModelConfig, WindowResult
 from algorithms.permissions import AnalysisPermissions
+from devices.permissions import ModelPermissions
 from algorithms.serializers import (
     AnalysisRequestSerializer, AnalysisRunDetailSerializer, AnalysisRunSerializer,
-    WindowResultQuerySerializer, WindowResultSerializer,
+    SectionModelConfigSerializer, WindowResultQuerySerializer, WindowResultSerializer,
 )
 from devices.models import TestRun
 
@@ -60,6 +61,8 @@ class AnalysisRunViewSet(ReadOnlyModelViewSet):
         if self.action == "windows":
             return queryset
         return queryset.annotate(
+            config_name=F("settings_snapshot__config_name"),
+            section_name=F("settings_snapshot__section__name"),
             window_count=Count("windows"),
             anomaly_count=Count("windows", filter=Q(windows__status=WindowResult.Status.ANOMALY)),
         ).order_by("-started_at", "-id")
@@ -114,3 +117,25 @@ class AnalysisRunViewSet(ReadOnlyModelViewSet):
         page = self.paginate_queryset(windows)
         serializer = WindowResultSerializer(page, many=True, context=self.get_serializer_context())
         return self.get_paginated_response(serializer.data)
+
+
+class SectionModelConfigFilter(filters.FilterSet):
+    test = filters.UUIDFilter(field_name="section__test_id", required=True)
+
+    class Meta:
+        model = SectionModelConfig
+        fields = ["test"]
+
+
+@method_decorator(never_cache, name="dispatch")
+class SectionModelConfigViewSet(ReadOnlyModelViewSet):
+    """Expose existing selections for a test without managing model files/settings."""
+
+    queryset = SectionModelConfig.objects.select_related("section", "model_version__algorithm").prefetch_related(
+        "inputs__signal",
+    ).order_by("section__position", "name", "id")
+    serializer_class = SectionModelConfigSerializer
+    permission_classes = [ModelPermissions]
+    pagination_class = AnalysisPagination
+    filter_backends = [DjangoFilterBackend]
+    filterset_class = SectionModelConfigFilter

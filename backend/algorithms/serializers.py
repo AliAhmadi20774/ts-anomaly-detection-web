@@ -30,6 +30,8 @@ class AnalysisRequestSerializer(serializers.Serializer):
 
 
 class AnalysisRunSerializer(serializers.ModelSerializer):
+    config_name = serializers.CharField(read_only=True)
+    section_name = serializers.CharField(read_only=True)
     window_count = serializers.IntegerField(read_only=True)
     anomaly_count = serializers.IntegerField(read_only=True)
     error_message = serializers.SerializerMethodField()
@@ -37,7 +39,7 @@ class AnalysisRunSerializer(serializers.ModelSerializer):
     class Meta:
         model = AnalysisRun
         fields = (
-            "id", "test_run", "config", "model_version", "status", "started_at", "finished_at",
+            "id", "test_run", "config", "config_name", "section_name", "model_version", "status", "started_at", "finished_at",
             "threshold", "source_sample_rate_hz", "window_count", "anomaly_count", "error_message",
         )
         read_only_fields = fields
@@ -72,3 +74,19 @@ class WindowResultSerializer(serializers.ModelSerializer):
 
 class WindowResultQuerySerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=WindowResult.Status.choices, required=False)
+
+
+class SectionModelConfigSerializer(serializers.ModelSerializer):
+    section_name = serializers.CharField(source="section.name", read_only=True)
+    algorithm_name = serializers.CharField(source="model_version.algorithm.name", read_only=True)
+    model_version_number = serializers.IntegerField(source="model_version.version", read_only=True)
+    signal_names = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SectionModelConfig
+        fields = ("id", "name", "section_name", "algorithm_name", "model_version_number", "signal_names")
+        read_only_fields = fields
+
+    def get_signal_names(self, instance):
+        bindings = {item.feature_name: item.signal.name for item in instance.inputs.all()}
+        return [bindings[feature] for feature in instance.model_version.input_spec.get("features", []) if feature in bindings]

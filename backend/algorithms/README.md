@@ -306,6 +306,7 @@ promising identical stochastic reconstructions on a later run.
 | `GET /api/analysis-runs/` | List history, filtered by `test_run`, `config` or execution `status`. |
 | `GET /api/analysis-runs/{id}/` | Read an attempt, counts and historical settings. |
 | `GET /api/analysis-runs/{id}/windows/` | Read ordered window results; optional `status=normal` or `status=anomaly`. |
+| `GET /api/section-model-configs/?test={test-definition-id}` | List available configurations for an explicitly selected test definition. Requires `algorithms.view_sectionmodelconfig`. |
 
 POST accepts only the two existing record IDs:
 
@@ -324,6 +325,17 @@ is 50; `page_size` is capped at 100. Summary fields include `window_count` and
 `anomaly_count`; full windows are fetched separately. Times use the saved source
 rate. Public settings omit private weights metadata; internal exception details
 remain in the database/server logs.
+
+History summaries include the original configuration and section names from
+their saved snapshot. Configuration choices expose names, algorithm/version and
+signal names, with no weights paths or editable model settings.
+
+The serial-details **Anomaly detection** drawer loads history on demand. Users
+with execution permission select a configured section and explicitly run it;
+opening the drawer or refreshing history never starts inference. Completed runs
+show saved thresholds, counts and paginated window decisions, including an
+anomaly-only filter. Read-only users see only the controls/data their permissions
+allow. No training or configuration editing is offered by this interface.
 
 All routes use the existing session authentication. POST requires a CSRF token,
 `algorithms.add_analysisrun`, `algorithms.view_analysisrun`,
