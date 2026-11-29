@@ -5,8 +5,8 @@ import { useEffect, useState } from 'react';
 import { hasPermission } from '@/services/auth';
 import { batchAnalyses, type SerialReport as Report } from '@/services/batchAnalyses';
 import ReportChart from './ReportChart';
-import useTestData from '../SerialDetail/useTestData';
-import './index.css';
+import useTestData from '@/hooks/useTestData';
+import '../index.css';
 
 export default function SerialReportPage() {
   const { batchId, jobId, deviceId } = useParams<{ batchId: string; jobId: string; deviceId: string }>();

@@ -4,7 +4,7 @@ import { type Key, useEffect, useState } from 'react';
 import { type BatchAnalysisItem, type BatchAnalysisJob, batchAnalyses } from '@/services/batchAnalyses';
 import type { Page } from '@/services/definitions';
 import AnalysisResults from './AnalysisResults';
-import BatchReport from './BatchReport';
+import BatchReport from './reports/BatchReport';
 
 export const batchStatus = { queued: 'Queued', running: 'Running', completed: 'Completed', failed: 'Failed', interrupted: 'Interrupted' };
 const itemStatus = { pending: 'Pending', running: 'Running', failed: 'Failed', missing_test: 'Missing test', unconfigured: 'No model', interrupted: 'Interrupted', succeeded: 'Not assessed' };

@@ -15,11 +15,11 @@ A web platform for analyzing device test signals and detecting anomalies, with s
 
 The Django and DRF backend, React frontend, PostgreSQL setup, health endpoint, and API are working together. Current-format DAT files can be previewed and imported. Each import request creates one measurement batch with device serials, tests, and signal traces. The batch has one receipt timestamp; each test retains its own execution timestamp. Imported test runs store their complete signal samples and flat results; the serial-batches page shows batches, serials, tests, and parameter tables. The same DAT may be imported again as a separate batch.
 
-The serial-details toolbar plots the selected test's signals in a zoomable dialog. PDF and full Excel actions default to the selected test; their dropdown menus also export every test in the current serial. Full Excel includes metadata, each test's own parameter columns, and all raw signal samples in separate worksheets. Table Excel exports only the visible parameter table. Reports are generated in the frontend from cached measurement data; signal samples load on demand. PDF opens a print-ready report with parameter tables and signal charts; choose **Save as PDF** in the browser's print dialog.
-
-The serial-details **Anomaly detection** action runs a configured section of the selected test and shows saved analysis history, anomaly counts, thresholds, and paginated window results. Execution settings come from the database; users can filter the results without rerunning the model.
+The serial-details toolbar plots signals in a zoomable dialog. Excel exports the selected test or all tests, including metadata, parameter tables and raw samples. PDF provides metadata and parameter tables without charts. Measurement data is cached, and signal samples load on demand.
 
 The batch-details **Anomaly detection** action opens a full-page workspace for one selected test or all tests. Parallel analysis shares loaded signals and models. The dashboard follows the legacy report's serial status, coverage, highlights and filters. Each serial opens a separate report inside the app, with test tabs and a large signal plot showing section names, boundaries and anomalous intervals. Reports never rerun inference. Progress and history survive leaving the page.
+
+Serial details and anomaly reports use one shared signal chart, including mouse navigation, measurements, drawing and PNG screenshots. Standalone analysis execution is currently unavailable; saved section details are accessible from batch results.
 
 Development proceeds in small, explained steps, keeping the code simple, readable, and maintainable.
 
@@ -38,3 +38,12 @@ and model metadata; device names are used for folder organization only.
 See [the model storage walkthrough](backend/models/README.md) for the folder layout,
 the local-to-container mapping and registration steps. Model binaries are ignored
 by Git and should be backed up together with the database.
+
+## Frontend code layout
+
+- `src/components/SignalChart/`: shared chart, drawing, measurements, sampling and screenshots.
+- `src/hooks/useTestData.ts`: cached measurement loading shared by pages.
+- `src/pages/SerialDetail/`: serial measurements and export actions.
+- `src/pages/BatchAnalysis/`: batch execution, progress and section results.
+- `src/pages/BatchAnalysis/reports/`: report table, serial report page and chart data adapter.
+- `src/services/` and `src/utils/`: API clients and general helpers.

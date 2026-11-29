@@ -5,8 +5,8 @@ import type { BatchTestRun } from '@/services/measurementBatches';
 import { completeExcel } from '@/utils/resultExcel';
 import { downloadFile, type TestReport } from '@/utils/testReport';
 import { showPdfReport } from '@/utils/testPdf';
-import './SignalGraphs.css';
-const SignalGraphs = lazy(() => import('./SignalGraphs'));
+import '@/components/SignalChart/style.css';
+const SignalChart = lazy(() => import('@/components/SignalChart'));
 
 export default function SerialActions({ testName, testId, tests, disabled, loadReport }: {
   testName: string;
@@ -109,7 +109,7 @@ export default function SerialActions({ testName, testId, tests, disabled, loadR
           : <Alert type="error" showIcon title={graphError} action={<Button size="small" onClick={() => plot(graphTestId)}>Retry</Button>} />}</div>
       </div>
           : graphReport && <Suspense fallback={<Spin aria-label="Loading chart" />}>
-            <SignalGraphs key={graphTestId} testName={graphTestName} testSelector={testSelector}
+            <SignalChart key={graphTestId} testName={graphTestName} testSelector={testSelector}
               signals={graphReport.tests[0].signals} sampleRate={graphReport.tests[0].run.sample_rate_hz} />
           </Suspense>}
     </Modal>

@@ -19,7 +19,7 @@ export default [
   },
   {
     path: '/serial-batches/:batchId/analysis/:jobId/serials/:deviceId', name: 'batch-serial-report',
-    component: './BatchAnalysis/SerialReport', access: 'canViewBatchAnalyses', hideInMenu: true, layout: false,
+    component: './BatchAnalysis/reports/SerialReport', access: 'canViewBatchAnalyses', hideInMenu: true, layout: false,
   },
   {
     path: '/serial-batches/:batchId/analysis', name: 'batch-analysis',

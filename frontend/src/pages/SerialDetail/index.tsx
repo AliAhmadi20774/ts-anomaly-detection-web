@@ -8,7 +8,7 @@ import { type MeasurementBatch, measurementBatches } from '@/services/measuremen
 import { formatTehranDateTime } from '@/utils/dateTime';
 import TestResults from './TestResults';
 import SerialActions from './SerialActions';
-import useTestData from './useTestData';
+import useTestData from '@/hooks/useTestData';
 import type { ReportTest, TestReport } from '@/utils/testReport';
 import '../SerialBatchDetail/index.css';
 

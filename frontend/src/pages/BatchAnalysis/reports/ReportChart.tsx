@@ -2,10 +2,10 @@ import { Alert, Button, Spin } from 'antd';
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type { ReportTest } from '@/services/batchAnalyses';
 import type { SignalTraceData } from '@/services/testRuns';
-import type { SignalSection } from '../SerialDetail/SignalGraphs';
-import '../SerialDetail/SignalGraphs.css';
+import type { SignalSection } from '@/components/SignalChart';
+import '@/components/SignalChart/style.css';
 
-const SignalGraphs = lazy(() => import('../SerialDetail/SignalGraphs'));
+const SignalChart = lazy(() => import('@/components/SignalChart'));
 
 export default function ReportChart({ test, getSignals }: {
   test: ReportTest;
@@ -35,7 +35,7 @@ export default function ReportChart({ test, getSignals }: {
       action={<Button onClick={() => setRetry((value) => value + 1)}>Retry</Button>} /></div>
       : !signals ? <div className="signal-workspace-message"><Spin aria-label="Loading signals" /></div>
         : <Suspense fallback={<div className="signal-workspace-message"><Spin aria-label="Loading chart" /></div>}>
-          <SignalGraphs signals={signals} sampleRate={test.sample_rate_hz ?? 0} testName={test.test_name} sections={sections} />
+          <SignalChart signals={signals} sampleRate={test.sample_rate_hz ?? 0} testName={test.test_name} sections={sections} />
         </Suspense>}
   </div>;
 }

@@ -5,11 +5,11 @@ import { init, use, type EChartsType } from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import type { SignalTraceData } from '@/services/testRuns';
-import { signalPoints } from '@/utils/signalChart';
-import { signalScreenshot } from '@/utils/signalScreenshot';
+import { signalPoints } from './sampling';
+import { signalScreenshot } from './screenshot';
 import { downloadFile } from '@/utils/testReport';
-import { SignalDrawingOverlay, SignalDrawingTools, useSignalDrawing } from './SignalDrawing';
-import SignalMeasurement, { type Endpoint, type Measurement } from './SignalMeasurement';
+import { SignalDrawingOverlay, SignalDrawingTools, useSignalDrawing } from './Drawing';
+import SignalMeasurement, { type Endpoint, type Measurement } from './Measurement';
 import useHorizontalPan from './useHorizontalPan';
 
 use([LineChart, GridComponent, DataZoomComponent, MarkAreaComponent, MarkLineComponent, CanvasRenderer]);
@@ -63,7 +63,7 @@ function nearestSample(chart: EChartsType, signal: SignalTraceData, sampleRate: 
   return sample;
 }
 
-export default function SignalGraphs({ signals, sampleRate, testName, testSelector, sections }: {
+export default function SignalChart({ signals, sampleRate, testName, testSelector, sections }: {
   signals: SignalTraceData[]; sampleRate: number; testName: string; testSelector?: ReactNode; sections?: SignalSection[];
 }) {
   const host = useRef<HTMLDivElement>(null);

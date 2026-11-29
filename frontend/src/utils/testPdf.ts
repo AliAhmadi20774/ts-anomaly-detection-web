@@ -1,6 +1,9 @@
-import { escapeHtml } from './signalChart';
 import { type TestReport, testMetadata } from './testReport';
 import { formatTehranDateTime } from './dateTime';
+
+function escapeHtml(value: string | number) {
+  return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+}
 
 /** The browser prints the same Unicode HTML report shown in the preview. */
 export function reportHtml(report: TestReport) {
