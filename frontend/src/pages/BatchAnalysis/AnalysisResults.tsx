@@ -2,13 +2,12 @@ import { Alert, Button, Select, Spin, Table, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import { type AnalysisDetail, analyses, type WindowDecision, type WindowResult } from '@/services/analyses';
 
-export const analysisStatus = { running: 'Running', succeeded: 'Completed', failed: 'Failed' };
+const analysisStatus = { running: 'Running', succeeded: 'Completed', failed: 'Failed' };
 const number = (value: number) => value.toString();
 const time = (value: number) => Number(value.toPrecision(12)).toString();
 
-export default function AnalysisResults({ id, refresh, canViewWindows }: {
+export default function AnalysisResults({ id, canViewWindows }: {
   id: string;
-  refresh: number;
   canViewWindows: boolean;
 }) {
   const [detail, setDetail] = useState<AnalysisDetail>();
@@ -34,7 +33,7 @@ export default function AnalysisResults({ id, refresh, canViewWindows }: {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not load this analysis.');
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [id, refresh, retry]);
+  }, [id, retry]);
 
   const completed = detail?.status === 'succeeded';
   useEffect(() => {

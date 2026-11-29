@@ -7,7 +7,6 @@ import { hasPermission } from '@/services/auth';
 import { type MeasurementBatch, measurementBatches } from '@/services/measurementBatches';
 import { formatTehranDateTime } from '@/utils/dateTime';
 import TestResults from './TestResults';
-import AnomalyAnalysis from './AnomalyAnalysis';
 import SerialActions from './SerialActions';
 import useTestData from './useTestData';
 import type { ReportTest, TestReport } from '@/utils/testReport';
@@ -112,8 +111,7 @@ export default function SerialDetailPage() {
             {selectedTest && <TestResults key={selectedTest.id} runId={selectedTest.id}
               testName={selectedTest.test_name} canView={canViewResults} getDetail={getDetail}
               actions={<SerialActions key={selectedTest.id} testName={selectedTest.test_name}
-                testId={selectedTest.id} tests={device.tests} disabled={!canViewResults} loadReport={loadReport}
-                analysisAction={<AnomalyAnalysis test={selectedTest} user={initialState?.currentUser} />} />} />}
+                testId={selectedTest.id} tests={device.tests} disabled={!canViewResults} loadReport={loadReport} />} />}
           </div>
         </>}
       </div>

@@ -20,6 +20,7 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
     requests.push(path + url.search);
     const respond = (json: unknown, status = 200) => route.fulfill({ status, json });
     if (path.endsWith('/auth/me/')) return respond({ id: 1, username: 'tester', name: 'Tester', is_superuser: roles === undefined, permissions: roles ?? [] });
+    if (path.endsWith('/test-runs/run/')) return respond({ flat_result_data: null });
     if (path.endsWith('/measurement-batches/batch/')) return respond({ id: 'batch', created_at: '2026-11-22T07:00:00Z', recorded_by_code: 'tester',
       devices: ['SN-001', 'SN-002'].map((serial_number, index) => ({ id: `serial-${index}`, device_type: 'device', device_type_name: 'Device', serial_number, tests: [{ id: 'run', test: 'test-one', test_name: 'Current test', sample_rate_hz: 1000, executed_at: '2026-11-20T07:00:00Z' }] })) });
     if (path.endsWith('/batch-analysis-runs/options/')) return respond({ tests: [{ id: 'test-one', name: 'Current test' }, { id: 'test-two', name: 'Other test' }] });
@@ -75,6 +76,17 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
   });
   return { requests, posts, release, finish: () => { complete = true; }, setRoles: (permissions: string[]) => { roles = permissions; } };
 }
+
+test('serial details have measurement actions without standalone anomaly analysis', async ({ page }) => {
+  const api = await mockBatchApi(page);
+  await page.goto('/serial-batches/batch/serials/serial-0');
+  await expect(page.getByRole('region', { name: 'Results for Current test', exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('button', { name: 'Plot signals', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'PDF report', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Anomaly detection', exact: true })).toHaveCount(0);
+  expect(api.requests.filter((url) => /analysis-runs|section-model-configs/.test(url))).toEqual([]);
+  expect(api.posts).toHaveLength(0);
+});
 
 test('runs all tests once, polls progress, reopens history and reviews filtered results in the app', async ({ page }) => {
   const api = await mockBatchApi(page);

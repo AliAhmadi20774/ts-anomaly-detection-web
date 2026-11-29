@@ -255,7 +255,8 @@ data nor persists results. Use `run_analysis` below for stored history.
 
 ## Saving analysis history
 
-`run_analysis` is the synchronous application entry for execution with persistence:
+`run_analysis` is the internal operation used by batch workers to save each
+configured section's results:
 
 ```python
 from algorithms.inference import run_analysis
@@ -293,8 +294,8 @@ are protected from deletion; explicitly deleting an analysis removes its windows
 Database constraints reject invalid bounds, non-finite scores/rates/thresholds,
 duplicate windows and inconsistent status/timestamp combinations.
 
-This single-analysis entry is synchronous. Batch execution below adds a durable
-queue and conservative interruption recovery for analyses belonging to a batch job.
+This internal operation is synchronous. Batch execution below provides the durable
+queue and interruption recovery around it; no standalone execution API is exposed.
 Metadata snapshots preserve interpretation of existing results, without
 promising identical stochastic reconstructions on a later run.
 
@@ -433,58 +434,24 @@ existing API. Run migrations before starting the updated backend.
 Report reads additionally require `algorithms.view_analysisrun`,
 `algorithms.view_windowresult`, `devices.view_testrun` and `devices.view_signaltrace`.
 
-## Analysis API
+## Saved section results API
+
+Analysis starts through the batch API only. There is no standalone test/serial
+execution endpoint or serial-details analysis drawer.
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /api/analysis-runs/` | Execute one configured analysis and store its results. |
-| `GET /api/analysis-runs/` | List history, filtered by `test_run`, `config` or execution `status`. |
-| `GET /api/analysis-runs/{id}/` | Read an attempt, counts and historical settings. |
-| `GET /api/analysis-runs/{id}/windows/` | Read ordered window results; optional `status=normal` or `status=anomaly`. |
-| `GET /api/section-model-configs/?test={test-definition-id}` | List available configurations for an explicitly selected test definition. Requires `algorithms.view_sectionmodelconfig`. |
+| `GET /api/analysis-runs/{id}/` | Read saved section counts and historical settings. |
+| `GET /api/analysis-runs/{id}/windows/` | Read ordered windows; optional `status=normal` or `status=anomaly`. |
 
-POST accepts only the two existing record IDs:
+Batch section rows use these read-only endpoints. Reads never run inference.
+Windows use `count`, `next`, `previous` and `results`; default page size is 50,
+and `page_size` is capped at 100. Times, names and thresholds use the saved
+snapshot. Public settings omit weights metadata and private error diagnostics.
 
-```json
-{"test_run": "<test-run-uuid>", "config": "<section-model-config-uuid>"}
-```
-
-The response waits for execution to complete and returns `201`, an analysis
-summary and a `Location` header pointing to its detail URL. It does not launch a
-background job or return `202`. Threshold/model/preprocessing overrides and
-client-supplied history fields are rejected. History cannot be edited/deleted
-through this API. Repeated POSTs create independent attempts.
-
-Lists and windows use `count`, `next`, `previous` and `results`. Default page size
-is 50; `page_size` is capped at 100. Summary fields include `window_count` and
-`anomaly_count`; full windows are fetched separately. Times use the saved source
-rate. Public settings omit private weights metadata; internal exception details
-remain in the database/server logs.
-
-History summaries include the original configuration and section names from
-their saved snapshot. Configuration choices expose names, algorithm/version and
-signal names, with no weights paths or editable model settings.
-
-The serial-details **Anomaly detection** drawer loads history on demand. Users
-with execution permission select a configured section and explicitly run it;
-opening the drawer or refreshing history never starts inference. Completed runs
-show saved thresholds, counts and paginated window decisions, including an
-anomaly-only filter. Read-only users see only the controls/data their permissions
-allow. No training or configuration editing is offered by this interface.
-
-All routes use the existing session authentication. POST requires a CSRF token,
-`algorithms.add_analysisrun`, `algorithms.view_analysisrun`,
-`devices.view_testrun` and `algorithms.view_sectionmodelconfig`. Reads require
-`algorithms.view_analysisrun`; window reads additionally require
-`algorithms.view_windowresult`. Records follow the application's existing
-global model permissions rather than per-user ownership.
-
-Invalid requests/configuration return `400` before execution. Data validation
-failures during execution return `400` with `analysis_id`; unexpected execution
-failures return `500` with the same ID for history lookup. A database outage
-before starting returns `503`. Error responses do not expose raw exception text
-or storage paths. The frontend development proxy allows 120 seconds for these
-synchronous requests; long-running server workloads will need background workers.
+Session authentication and `algorithms.view_analysisrun` are required; window
+reads also require `algorithms.view_windowresult`. Existing application-wide
+model permissions apply. Saved results cannot be edited/deleted through the API.
 
 The inference service and its tests are permanent application code.
 `check_model_weights` is a temporary independent loading diagnostic;

@@ -3,8 +3,7 @@ import { Alert, Button, Input, Progress, Select, Spin, Table, Tabs, Tag } from '
 import { type Key, useEffect, useState } from 'react';
 import { type BatchAnalysisItem, type BatchAnalysisJob, batchAnalyses } from '@/services/batchAnalyses';
 import type { Page } from '@/services/definitions';
-import AnalysisResults from '../SerialDetail/AnalysisResults';
-import '../SerialDetail/AnomalyAnalysis.css';
+import AnalysisResults from './AnalysisResults';
 import BatchReport from './BatchReport';
 
 export const batchStatus = { queued: 'Queued', running: 'Running', completed: 'Completed', failed: 'Failed', interrupted: 'Interrupted' };
@@ -99,7 +98,7 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
         expandable={canViewAnalysis ? {
           expandedRowKeys: expanded, onExpandedRowsChange: (keys) => setExpanded([...keys].slice(-1)),
           rowExpandable: (item) => Boolean(item.analysis_id) && item.status !== 'running',
-          expandedRowRender: (item) => <AnalysisResults id={item.analysis_id!} refresh={0} canViewWindows={canViewWindows} />,
+          expandedRowRender: (item) => <AnalysisResults id={item.analysis_id!} canViewWindows={canViewWindows} />,
         } : undefined}
         columns={[
           { title: 'Serial', dataIndex: 'serial_number', render: (value, item) => <Link to={`/serial-batches/${batchId}/serials/${item.device_run}`}>{value}</Link> },

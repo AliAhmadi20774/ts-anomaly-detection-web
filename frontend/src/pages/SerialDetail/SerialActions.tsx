@@ -1,6 +1,6 @@
 import { DownOutlined, FileExcelOutlined, FilePdfOutlined, LineChartOutlined } from '@ant-design/icons';
 import { Alert, Button, Dropdown, Modal, Space, Spin, Tooltip } from 'antd';
-import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { BatchTestRun } from '@/services/measurementBatches';
 import { completeExcel } from '@/utils/resultExcel';
 import { downloadFile, type TestReport } from '@/utils/testReport';
@@ -8,13 +8,12 @@ import { showPdfReport } from '@/utils/testPdf';
 import './SignalGraphs.css';
 const SignalGraphs = lazy(() => import('./SignalGraphs'));
 
-export default function SerialActions({ testName, testId, tests, disabled, loadReport, analysisAction }: {
+export default function SerialActions({ testName, testId, tests, disabled, loadReport }: {
   testName: string;
   testId: string;
   tests: BatchTestRun[];
   disabled: boolean;
   loadReport: (all: boolean, includeSignals?: boolean, testId?: string) => Promise<TestReport>;
-  analysisAction?: ReactNode;
 }) {
   const [busy, setBusy] = useState<'excel' | 'pdf'>();
   const [error, setError] = useState<string>();
@@ -79,7 +78,6 @@ export default function SerialActions({ testName, testId, tests, disabled, loadR
   return <div className="serial-actions" aria-label="Test actions">
     <Space wrap size={8}>
       <Button icon={<LineChartOutlined aria-hidden="true" />} onClick={() => plot()} disabled={unavailable}>Plot signals</Button>
-      {analysisAction}
       <Space.Compact>
         <Tooltip title="Open a print-ready report and choose Save as PDF">
           <Button icon={<FilePdfOutlined aria-hidden="true" />} onClick={() => exportReport('pdf')}
