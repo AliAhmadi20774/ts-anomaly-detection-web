@@ -13,6 +13,7 @@ from django.db import DatabaseError, transaction
 from django.utils import timezone
 
 from algorithms.loading import load_model
+from algorithms.model_cache import LoadedModel, ModelCache, model_cache as shared_model_cache
 from algorithms.models import AnalysisRun, SectionModelConfig, WindowResult
 from algorithms.preprocessing import iter_preprocessed_windows
 from algorithms.runtimes.contracts import ReconstructionRuntime
@@ -123,7 +124,7 @@ def analyze_test(test_run_id, config_id) -> AnalysisResult:
     return _analyze_prepared(*_read_configuration(test_run_id, config_id))
 
 
-def _analyze_prepared(test_run, config, bindings) -> AnalysisResult:
+def _analyze_prepared(test_run, config, bindings, *, model_cache: ModelCache | None = None) -> AnalysisResult:
     """Execute the already-read settings; do not re-read mutable configuration."""
     try:
         signal_ids = tuple(binding.signal_id for binding in bindings)
@@ -145,20 +146,22 @@ def _analyze_prepared(test_run, config, bindings) -> AnalysisResult:
         if not batch:
             raise ValueError("The selected sample range does not contain a complete model window.")
 
-        runtime = load_model(version)
+        loaded = model_cache.get(version, loader=load_model) if model_cache is not None else LoadedModel(load_model(version))
+        runtime = loaded.runtime
         if not isinstance(runtime, ReconstructionRuntime):
             raise ValueError("This model runtime does not support reconstruction-based analysis.")
         results = []
         while batch:
-            prediction = runtime.predict(
-                [window.values for window in batch], **config.inference_params,
-            )
-            if "reconstruction_repeats" in config.inference_params and (
-                prediction.reconstruction_repeats != config.inference_params["reconstruction_repeats"]
-            ):
-                raise ValueError("The runtime did not use the requested reconstruction repeat count.")
-            scores = prediction.scores.detach().cpu().tolist()
-            del prediction  # Release the GPU reconstruction before the next batch.
+            with loaded.inference_lock:
+                prediction = runtime.predict(
+                    [window.values for window in batch], **config.inference_params,
+                )
+                if "reconstruction_repeats" in config.inference_params and (
+                    prediction.reconstruction_repeats != config.inference_params["reconstruction_repeats"]
+                ):
+                    raise ValueError("The runtime did not use the requested reconstruction repeat count.")
+                scores = prediction.scores.detach().cpu().tolist()
+                del prediction  # Release the GPU reconstruction before unlocking.
             if not isinstance(scores, list) or len(scores) != len(batch) or any(
                 type(score) not in (int, float) or not math.isfinite(score) or score < 0 for score in scores
             ):
@@ -212,7 +215,7 @@ def _settings_snapshot(config, bindings) -> dict:
     })
 
 
-def run_analysis(test_run_id, config_id) -> AnalysisRun:
+def run_analysis(test_run_id, config_id, *, model_cache: ModelCache = shared_model_cache) -> AnalysisRun:
     """Execute and persist one analysis attempt using a single settings snapshot.
 
     Call under autocommit, outside request/caller-owned transactions. The running
@@ -220,6 +223,9 @@ def run_analysis(test_run_id, config_id) -> AnalysisRun:
     state commit together; a failed attempt keeps no windows and raises
     AnalysisExecutionError with its ID and the original exception as __cause__.
     Invalid IDs/configuration create no attempt and keep their validation errors.
+
+    Loaded weights are reused across calls in this process. Each analysis still
+    reads and saves its own configuration, threshold, data and window results.
 
     Repeated calls create independent history. A process killed before completion
     can leave a running record; worker recovery is outside this synchronous step.
@@ -235,7 +241,7 @@ def run_analysis(test_run_id, config_id) -> AnalysisRun:
     analysis.full_clean()
     analysis.save(force_insert=True)
     try:
-        result = _analyze_prepared(test_run, config, bindings)
+        result = _analyze_prepared(test_run, config, bindings, model_cache=model_cache)
         with transaction.atomic():
             WindowResult.objects.bulk_create([
                 WindowResult(

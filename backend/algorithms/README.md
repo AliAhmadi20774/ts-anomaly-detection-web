@@ -294,9 +294,67 @@ Database constraints reject invalid bounds, non-finite scores/rates/thresholds,
 duplicate windows and inconsistent status/timestamp combinations.
 
 This step is synchronous. A killed process or database outage can leave a running
-record; background workers, interruption recovery and a UI entry are later
-steps. Metadata snapshots preserve interpretation of existing results, without
+record; background workers and interruption recovery are later steps.
+Metadata snapshots preserve interpretation of existing results, without
 promising identical stochastic reconstructions on a later run.
+
+## Parallel batch execution
+
+```python
+from algorithms.batch import run_batch_analysis
+
+# Every test, serial and named section configuration in an imported batch.
+result = run_batch_analysis(batch_id, max_workers=4)
+
+# One test definition across all matching serials in that batch.
+result = run_batch_analysis(batch_id, test_id=test_definition_id, max_workers=8)
+```
+
+`max_workers` is a configurable concurrency limit, not a measured optimal value.
+The executor bounds both active work and submitted futures. Threads overlap
+database reads, preprocessing and result writes. Python-only preprocessing still
+has the GIL; this implementation does not distribute Python computation across
+CPU processes. Inference continues to use each configuration's window batch size
+and the runtime's selected CPU/CUDA device. No precision or scoring rules change.
+
+Models are loaded once per metadata revision into a process-local cache and reused
+across serials, sections and repeated batches. First loads are synchronized.
+Calls to the same model are protected by a per-model lock, including score transfer
+back to CPU, so runtimes with mutable inference state remain safe. That lock does
+not cover data preparation or database writes. Different loaded models have separate
+locks. This step does not merge windows from separate analyses into larger GPU
+batches or introduce concurrent CUDA streams.
+
+`run_analysis` uses this cache too; `analyze_test` and weight checks remain uncached.
+Architecture, input specification or weights-reference changes select a new cache
+entry. Store replacement weights as a new artifact/version. In-place changes to
+the same file are not detected. To release retained references or explicitly reload:
+
+```python
+from algorithms.model_cache import ModelCache, model_cache
+
+model_cache.clear()
+# Alternatively, give a caller explicit ownership of its model cache.
+cache = ModelCache()
+result = run_batch_analysis(batch_id, model_cache=cache)
+```
+
+Each Python process owns its own models; the cache does not share GPU allocations
+between processes. Cached entries remain resident until cleared or the process
+exits. Clearing does not interrupt analyses already holding a model reference.
+
+Each executed configuration keeps its own `AnalysisRun`, settings snapshot and
+atomic window results. Missing expected tests and tests without configurations
+appear as `missing_test` and `unconfigured` items, never normal decisions. An
+individual failure does not stop the other jobs. `result.items` has stable serial,
+test, execution and section order, with saved analysis IDs where available;
+`succeeded`, `failed` and `skipped` count items, not serials.
+
+An optional `on_progress(completed, total)` callback runs on the calling thread.
+Counts include skipped items; callback errors are logged without stopping work.
+Call outside database transactions. This is a blocking backend service over data
+already imported into the database. A batch HTTP endpoint, durable parent job and
+batch UI are not added by this step; it does not read a local DAT folder directly.
 
 ## Analysis API
 
