@@ -7,6 +7,7 @@ from devices.models import MeasurementBatch, TestDefinition
 
 
 class BatchAnalysisRequestSerializer(serializers.Serializer):
+    generate_images = serializers.BooleanField(default=False)
     batch = serializers.PrimaryKeyRelatedField(queryset=MeasurementBatch.objects.only("id"), pk_field=serializers.UUIDField())
     test = serializers.PrimaryKeyRelatedField(
         queryset=TestDefinition.objects.only("id"), pk_field=serializers.UUIDField(), required=False, allow_null=True,
@@ -28,7 +29,7 @@ class BatchAnalysisRunSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = BatchAnalysisRun
-        fields = ("id", "batch", "test", "test_name", "status", "created_at", "started_at", "finished_at",
+        fields = ("id", "batch", "test", "test_name", "status", "generate_images", "created_at", "started_at", "finished_at",
                   "total_count", "completed_count", "failed_count", "skipped_count")
         read_only_fields = fields
 

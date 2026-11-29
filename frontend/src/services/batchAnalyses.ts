@@ -12,6 +12,7 @@ export interface BatchAnalysisJob {
   completed_count: number;
   failed_count: number;
   skipped_count: number;
+  generate_images: boolean;
 }
 
 export interface BatchAnalysisItem {
@@ -38,6 +39,9 @@ export interface ReportSerial {
   has_unassessed: boolean;
   test_count: number;
   evaluated_tests: number;
+  images: { analysis_id: string; test_name: string; section_name: string; config_name: string }[];
+  image_failures: number;
+  images_requested: boolean;
   tests: { id: string; name: string; total_sections: number; anomalous_sections: number; sections_with_anomaly: string[]; status: string; evaluated: boolean }[];
 }
 
@@ -94,6 +98,8 @@ export const batchAnalyses = {
     apiRequest<ReportSerials>(`/batch-analysis-runs/${id}/serials/`, { params: { page, page_size: 20, search, decision, test, sort }, signal }),
   report: (id: string, device_run: string, signal?: AbortSignal) =>
     apiRequest<SerialReport>(`/batch-analysis-runs/${id}/report/`, { params: { device_run }, signal }),
-  start: (batch: string, test: string | null) =>
-    apiRequest<BatchAnalysisJob>('/batch-analysis-runs/', { method: 'POST', data: { batch, test } }),
+  imageUrl: (id: string, analysis: string, download = false) =>
+    `/backend/api/batch-analysis-runs/${encodeURIComponent(id)}/image/?analysis=${encodeURIComponent(analysis)}${download ? '&download=1' : ''}`,
+  start: (batch: string, test: string | null, generateImages = false) =>
+    apiRequest<BatchAnalysisJob>('/batch-analysis-runs/', { method: 'POST', data: { batch, test, generate_images: generateImages } }),
 };

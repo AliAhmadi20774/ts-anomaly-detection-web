@@ -1,5 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -9,6 +11,7 @@ from django.contrib.auth.models import Permission
 from django.db import DatabaseError, connections
 from django.urls import reverse
 from django.utils import timezone
+from django.test import override_settings
 from rest_framework.test import APIClient, APITransactionTestCase
 import torch
 
@@ -30,6 +33,12 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         cls.addClassCleanup(torch.set_num_threads, threads)
 
     def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.media_root = directory.name
+        media = override_settings(MEDIA_ROOT=directory.name)
+        media.enable()
+        self.addCleanup(media.disable)
         model_cache.clear()
         self.addCleanup(model_cache.clear)
         self.admin = get_user_model().objects.create_superuser(username="batch-api-admin")
@@ -90,7 +99,10 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         load.assert_not_called()
         self.assertEqual(AnalysisRun.objects.count(), 0)
         self.assertEqual(job.items.count(), 4)
-        self.execute().assert_called_once()
+        self.assertFalse(job.generate_images)
+        with patch("algorithms.batch.images.save_analysis_image") as render:
+            self.execute().assert_called_once()
+        render.assert_not_called()
         detail = self.client.get(reverse("batch-analysis-run-detail", args=[job.pk]))
         self.assertEqual((detail.data["status"], detail.data["completed_count"], detail.data["total_count"]), ("completed", 4, 4))
         self.assertEqual((detail.data["failed_count"], detail.data["skipped_count"]), (0, 2))
@@ -98,6 +110,77 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertTrue(all(run.batch_task_id for run in AnalysisRun.objects.all()))
         self.assertEqual(WindowResult.objects.count(), 6)
         self.assertIn("no-store", detail["Cache-Control"])
+
+    def image_job(self):
+        response = self.client.post(self.url, {"batch": str(self.batch.pk), "test": str(self.test.pk),
+                                              "generate_images": True}, format="json")
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertTrue(response.data["generate_images"])
+        def predict(data, *, reconstruction_repeats):
+            inputs = torch.tensor(data, dtype=torch.float64)
+            return SimpleNamespace(scores=inputs.square().mean(dim=(1, 2)), reconstruction=torch.zeros_like(inputs),
+                                   reconstruction_repeats=reconstruction_repeats)
+        self.runtime.predict = predict
+        return BatchAnalysisRun.objects.get(pk=response.data["id"])
+
+    def test_optional_images_use_original_inference_and_are_private_job_scoped_downloads(self):
+        from algorithms.services.signal_data import SignalData
+        job = self.image_job()
+        with patch.object(SignalData, "load", wraps=SignalData.load) as read:
+            self.execute().assert_called_once()
+        read.assert_called_once()
+        analyses = list(AnalysisRun.objects.all())
+        self.assertEqual(len(analyses), 2)
+        self.assertTrue(all(run.status == "succeeded" and run.image and not run.image_error for run in analyses))
+        self.assertEqual(WindowResult.objects.count(), 6)
+        analysis = analyses[0]
+        self.assertTrue(Path(analysis.image.path).is_file())
+        image_url = reverse("batch-analysis-run-image", args=[job.pk])
+        with patch("algorithms.services.inference.load_model", side_effect=AssertionError("No re-inference")):
+            response = self.client.get(image_url, {"analysis": analysis.pk, "download": "1"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Content-Type"], "image/png")
+            self.assertTrue(b"".join(response.streaming_content).startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertIn("attachment", response["Content-Disposition"])
+            self.assertIn("no-store", response["Cache-Control"])
+        summary = self.client.get(reverse("batch-analysis-run-serials", args=[job.pk])).data["results"]
+        self.assertTrue(all(len(row["images"]) == 1 and row["images_requested"] for row in summary))
+        self.assertNotIn("analysis-images", str(summary))
+        other = self.create_job(self.test.pk)
+        self.assertEqual(self.client.get(reverse("batch-analysis-run-image", args=[other.pk]), {"analysis": analysis.pk}).status_code, 404)
+        self.assertEqual(self.client.get(image_url, {"analysis": "bad"}).status_code, 400)
+        self.client.force_authenticate(self.reader)
+        self.assertEqual(self.client.get(image_url, {"analysis": analysis.pk}).status_code, 403)
+        self.grant("algorithms.view_batchanalysisrun", "devices.view_measurementbatch", "algorithms.view_batchanalysistask")
+        self.assertEqual(self.client.get(image_url, {"analysis": analysis.pk}).status_code, 403)
+        self.grant("algorithms.view_analysisrun", "algorithms.view_windowresult", "devices.view_testrun", "devices.view_signaltrace")
+        allowed = self.client.get(image_url, {"analysis": analysis.pk})
+        self.assertEqual(allowed.status_code, 200)
+        allowed.close()
+        self.client.force_authenticate(self.admin)
+        analysis.image.storage.delete(analysis.image.name)
+        self.assertEqual(self.client.get(image_url, {"analysis": analysis.pk}).status_code, 404)
+
+    def test_image_failure_is_visible_without_losing_analysis_results(self):
+        job = self.image_job()
+        with patch("algorithms.batch.images.save_analysis_image", side_effect=OSError("Private storage path")), \
+                self.assertLogs("algorithms.services.inference", level="ERROR"):
+            self.execute()
+        self.assertEqual(AnalysisRun.objects.filter(status="succeeded", image_error=True, image="").count(), 2)
+        self.assertEqual(WindowResult.objects.count(), 6)
+        job.refresh_from_db()
+        self.assertEqual(job.status, "completed")
+        summary = self.client.get(reverse("batch-analysis-run-serials", args=[job.pk])).data["results"]
+        self.assertTrue(all(row["image_failures"] == 1 and row["images"] == [] for row in summary))
+        self.assertNotIn("Private storage path", str(summary))
+
+    def test_failed_result_commit_removes_new_images(self):
+        self.image_job()
+        with patch("algorithms.services.inference.WindowResult.objects.bulk_create", side_effect=RuntimeError("Commit failed")):
+            self.execute()
+        self.assertEqual(AnalysisRun.objects.filter(status="failed", image="").count(), 2)
+        self.assertEqual(WindowResult.objects.count(), 0)
+        self.assertEqual(list(Path(self.media_root).rglob("*.png")), [])
 
     def test_selected_test_and_available_choices_are_scoped_to_batch_device(self):
         job = self.create_job(self.test.pk)

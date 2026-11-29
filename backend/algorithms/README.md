@@ -777,6 +777,35 @@ API is provided in this step. Back up the database and model folder together.
 Migration 0008 updates old `model_weights/` references to this root without
 moving files or adding database relationships.
 
+## Optional analysis images
+
+Enable **Generate images** before running a batch (off by default). The API accepts
+`generate_images: true` on `POST /api/batch-analysis-runs/`. Each successful section
+gets a PNG with its input, mean reconstruction, window MSE and both thresholds.
+Normal and anomalous sections are included. PDF export is not part of this feature.
+
+Images reuse predictions from the original inference; neither data nor models
+are loaded again. Overlapping reconstruction windows keep the first stride of
+each window and the complete final tail. Plot values stay in preprocessing/model
+space, including any normalization; they are not presented as physical units.
+Time is in seconds at the processed sample rate, anchored to the section start.
+Display sampling keeps first/last/min/max per bucket to retain peaks with bounded
+plot memory. Scoring always uses every complete window, independently of plotting.
+
+View and download PNGs from the dashboard's **Images** column. Files live under
+`MEDIA_ROOT/analysis-images/`, separate from device weight directories, and survive
+container replacement through the existing private-storage mount. Back up this
+folder with the database. The authenticated, job-scoped `/image/?analysis=<uuid>`
+endpoint requires report permissions; storage paths are never returned to clients.
+Add `download=1` to download rather than display an image.
+
+An image-rendering/storage failure sets `AnalysisRun.image_error` and is shown in
+the dashboard; scored results remain successful. Image generation must finish
+before the task completes. Old runs remain readable without images and are never
+rerun automatically. Filesystem writes and database commits are not atomic;
+ordinary commit failures remove the new file, but a killed process can leave an
+unreferenced image requiring later cleanup.
+
 ## Files on other disks or network shares
 
 The source path must be readable by the backend process. In Docker, a host path

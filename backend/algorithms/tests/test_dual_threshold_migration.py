@@ -54,6 +54,9 @@ class DualThresholdMigrationTests(TransactionTestCase):
         apps = executor.loader.project_state([self.target]).apps
         saved_config = apps.get_model("algorithms", "SectionModelConfig").objects.get(pk=config.pk)
         self.assertEqual((saved_config.threshold, saved_config.critical_threshold), (0.35, 0.35))
+        # Runtime models must only be queried after restoring the current schema.
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
         saved = AnalysisRun.objects.get(pk=analysis.pk)
         self.assertIsNone(saved.critical_threshold)
         window = saved.windows.get()

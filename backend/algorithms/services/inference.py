@@ -118,6 +118,7 @@ def analyze_test(test_run_id, config_id) -> AnalysisResult:
 
 def _analyze_prepared(
     test_run, config, bindings, *, model_cache: ModelCache | None = None, signal_data: SignalData | None = None,
+    plot=None,
 ) -> AnalysisResult:
     """Execute the already-read settings; do not re-read mutable configuration."""
     try:
@@ -155,12 +156,15 @@ def _analyze_prepared(
                 ):
                     raise ValueError("The runtime did not use the requested reconstruction repeat count.")
                 scores = prediction.scores.detach().cpu().tolist()
+                reconstructions = prediction.reconstruction.detach().cpu().tolist() if plot is not None else None
                 del prediction  # Release the GPU reconstruction before unlocking.
             if not isinstance(scores, list) or len(scores) != len(batch) or any(
                 type(score) not in (int, float) or not math.isfinite(score) or score < 0 for score in scores
             ):
                 raise ValueError("The model must return one finite, non-negative score per window.")
-            for window, score in zip(batch, scores, strict=True):
+            for index, (window, score) in enumerate(zip(batch, scores, strict=True)):
+                if plot is not None:
+                    plot.append(window.values, reconstructions[index])
                 results.append(WindowScore(
                     start_sample=window.start, end_sample=window.end,
                     start_time_s=window.start / test_run.sample_rate_hz,
@@ -168,6 +172,8 @@ def _analyze_prepared(
                     status="anomaly" if score > threshold else "normal",
                 ))
             batch = list(islice(windows, batch_size))
+        if plot is not None:
+            plot.finish()
         return AnalysisResult(
             test_run_id=test_run.pk, config_id=config.pk, section_id=config.section_id,
             model_version_id=version.pk, features=tuple(features), signal_ids=signal_ids,
@@ -213,6 +219,7 @@ def _settings_snapshot(config, bindings) -> dict:
 def run_analysis(
     test_run_id, config_id, *, model_cache: ModelCache = shared_model_cache, batch_task_id=None,
     signal_data: SignalData | None = None,
+    generate_image: bool = False,
 ) -> AnalysisRun:
     """Execute and persist one analysis attempt using a single settings snapshot.
 
@@ -242,7 +249,30 @@ def run_analysis(
     analysis.full_clean()
     analysis.save(force_insert=True)
     try:
-        result = _analyze_prepared(test_run, config, bindings, model_cache=model_cache, signal_data=signal_data)
+        plot = None
+        if generate_image:
+            from algorithms.batch.images import ReconstructionPlot
+            version = config.model_version
+            rate = version.input_spec.get("sample_rate_hz") if any(
+                step["type"] == "resample" for step in version.preprocessing["steps"]
+            ) else test_run.sample_rate_hz
+            plot = ReconstructionPlot(
+                features=[binding.signal.name for binding in bindings],
+                start_time=config.section.start_sample / test_run.sample_rate_hz,
+                end_time=config.section.end_sample / test_run.sample_rate_hz,
+                sample_rate_hz=rate, stride=config.stride,
+            )
+        result = _analyze_prepared(test_run, config, bindings, model_cache=model_cache, signal_data=signal_data, plot=plot)
+        if plot is not None:
+            from algorithms.batch.images import save_analysis_image
+            try:
+                task = analysis.batch_task if analysis.batch_task_id else None
+                save_analysis_image(analysis, result, plot,
+                                    serial_number=task.serial_number if task else test_run.device_run.serial_number,
+                                    test_name=task.test_name if task else test_run.test.name)
+            except Exception:
+                logger.exception("Image generation failed for analysis %s; preserving scored results.", analysis.pk)
+                analysis.image_error = True
         with transaction.atomic():
             WindowResult.objects.bulk_create([
                 WindowResult(
@@ -253,8 +283,13 @@ def run_analysis(
             ], batch_size=1000)
             analysis.status = AnalysisRun.Status.SUCCEEDED
             analysis.finished_at = timezone.now()
-            analysis.save(update_fields=["status", "finished_at"])
+            analysis.save(update_fields=["status", "finished_at", "image", "image_error"])
     except Exception as error:
+        if analysis.image:
+            try:
+                analysis.image.delete(save=False)
+            except Exception:
+                logger.exception("Could not remove uncommitted image for analysis %s.", analysis.pk)
         analysis.status = AnalysisRun.Status.FAILED
         analysis.finished_at = timezone.now()
         message = "; ".join(error.messages) if isinstance(error, ValidationError) else str(error)

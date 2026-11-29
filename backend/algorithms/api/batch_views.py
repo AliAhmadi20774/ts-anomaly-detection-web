@@ -3,7 +3,9 @@ import logging
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, transaction
 from django.db.models import Count, Q
+from django.http import FileResponse
 from django.utils.decorators import method_decorator
+from django.utils.text import get_valid_filename
 from django.views.decorators.cache import never_cache
 from django_filters import rest_framework as filters
 from django_filters.rest_framework import DjangoFilterBackend
@@ -65,7 +67,8 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
             serializer.is_valid(raise_exception=True)
             data = serializer.validated_data
             test = data.get("test")
-            job = create_batch_job(data["batch"].pk, test.pk if test else None, request.user)
+            job = create_batch_job(data["batch"].pk, test.pk if test else None, request.user,
+                                   generate_images=data["generate_images"])
         except BatchAlreadyRunning as error:
             return Response({"detail": str(error), "job_id": str(error.job_id)}, status=409)
         except DjangoValidationError as error:
@@ -143,3 +146,23 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
         if result is None:
             raise NotFound("This serial does not belong to the selected batch analysis.")
         return Response(result)
+
+    @action(detail=True, methods=["get"])
+    def image(self, request, pk=None):
+        """Serve only a saved image belonging to this job, with report permissions."""
+        job = self.get_object()
+        analysis_id = serializers.UUIDField().run_validation(request.query_params.get("analysis"))
+        task = job.items.select_related("analysis").filter(
+            analysis__pk=analysis_id, analysis__status="succeeded",
+        ).first()
+        if task is None or not task.analysis.image:
+            raise NotFound("This image is unavailable for the selected batch analysis.")
+        try:
+            content = task.analysis.image.open("rb")
+        except FileNotFoundError as error:
+            raise NotFound("This image is no longer available.") from error
+        filename = get_valid_filename(f"{task.serial_number}-{task.test_name}-{task.section_name}-{task.config_name}")[:180] + ".png"
+        response = FileResponse(content, content_type="image/png", as_attachment=request.query_params.get("download") == "1",
+                                filename=filename)
+        response["X-Content-Type-Options"] = "nosniff"
+        return response

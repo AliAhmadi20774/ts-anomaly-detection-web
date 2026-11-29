@@ -2,7 +2,7 @@ import { expect, type Page, test } from '@playwright/test';
 
 test.use({ actionTimeout: 15_000 });
 
-async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: boolean; permissions?: string[] } = {}) {
+async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: boolean; permissions?: string[]; images?: boolean } = {}) {
   const requests: string[] = [];
   const posts: unknown[] = [];
   let roles = options.permissions;
@@ -11,7 +11,7 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
   let release = () => {};
   const startGate = new Promise<void>((resolve) => { release = resolve; });
   const job = () => ({ id: 'job-one', batch: 'batch', test: null, test_name: '', status: complete ? 'completed' : 'running',
-    created_at: '2026-11-22T07:00:00Z', total_count: 45, completed_count: complete ? 45 : 10, failed_count: 0, skipped_count: 2 });
+    generate_images: Boolean(options.images), created_at: '2026-11-22T07:00:00Z', total_count: 45, completed_count: complete ? 45 : 10, failed_count: 0, skipped_count: 2 });
   const paged = (results: unknown[], count = results.length) => ({ count, next: null, previous: null, results });
   await page.route('**/backend/api/**', async (route) => {
     const request = route.request();
@@ -54,10 +54,15 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
       return respond(paged(rows.slice(offset, offset + 20), rows.length));
     }
     if (path.endsWith('/batch-analysis-runs/job-one/')) return respond(job());
+    if (path.endsWith('/batch-analysis-runs/job-one/image/')) return route.fulfill({ contentType: 'image/png',
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1cAAAAASUVORK5CYII=', 'base64') });
     if (path.endsWith('/batch-analysis-runs/job-one/serials/')) {
       const rows = [
-        { id: 'serial-0', serial_number: 'SN-001', decision: 'anomaly', has_unassessed: true },
-        { id: 'serial-1', serial_number: 'SN-002', decision: 'unassessed', has_unassessed: true },
+        { id: 'serial-0', serial_number: 'SN-001', decision: 'anomaly', has_unassessed: true,
+          images_requested: Boolean(options.images), image_failures: 0,
+          images: options.images ? [{ analysis_id: 'image-one', test_name: 'Current test', section_name: 'Start', config_name: 'Current' }] : [] },
+        { id: 'serial-1', serial_number: 'SN-002', decision: 'unassessed', has_unassessed: true,
+          images_requested: Boolean(options.images), image_failures: options.images ? 1 : 0, images: [] },
       ].filter((serial) => (!url.searchParams.get('search') || serial.serial_number.includes(url.searchParams.get('search')!))
         && (!url.searchParams.get('decision') || serial.decision === url.searchParams.get('decision')));
       return respond({ ...paged(rows.map(serial => ({ ...serial, test_count: 2, evaluated_tests: 1, tests: [{ id: 'test-one', name: 'Current test', evaluated: true, status: serial.decision === 'anomaly' ? 'anomaly' : 'normal', total_sections: 1, anomalous_sections: serial.decision === 'anomaly' ? 1 : 0, sections_with_anomaly: serial.decision === 'anomaly' ? ['Start'] : [] }, { id: 'test-two', name: 'Other test', evaluated: false, status: 'unconfigured', total_sections: 0, anomalous_sections: 0, sections_with_anomaly: [] }] }))), summary: { total: 2, anomaly: 1, normal: 0, unassessed: 1 }, tests: [{ test_id: 'test-one', test_name: 'Current test' }, { test_id: 'test-two', test_name: 'Other test' }] });
@@ -96,6 +101,30 @@ test('serial details have measurement actions without standalone anomaly analysi
   expect(api.posts).toHaveLength(0);
 });
 
+test('optionally generates PNG images and previews saved images without running another analysis', async ({ page }) => {
+  const api = await mockBatchApi(page, { images: true });
+  await page.goto('/serial-batches/batch/analysis');
+  const checkbox = page.getByRole('checkbox', { name: 'Generate images' });
+  await expect(checkbox).toBeVisible({ timeout: 30_000 });
+  await expect(checkbox).not.toBeChecked();
+  await expect(page.getByRole('button', { name: 'Run batch analysis' })).toBeEnabled();
+  await checkbox.check();
+  await page.getByRole('button', { name: 'Run batch analysis' }).click();
+  await expect.poll(() => api.posts.length).toBe(1);
+  expect(api.posts).toEqual([{ batch: 'batch', test: null, generate_images: true }]);
+  api.finish();
+  api.release();
+  await page.getByRole('button', { name: 'Images (1)', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Current test · Start · Current' }).click();
+  await expect(page.locator('.ant-image-preview-img')).toBeVisible();
+  await expect(page.locator('.ant-image-preview-img')).toHaveAttribute('src', /image\/\?analysis=image-one$/);
+  await expect(page.getByRole('link', { name: 'Download PNG' })).toHaveAttribute('href', /image\/\?analysis=image-one&download=1$/);
+  await expect.poll(() => api.requests.some((url) => url.includes('/image/?analysis=image-one'))).toBe(true);
+  expect(api.posts).toHaveLength(1);
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('Image generation failed (1)', { exact: true })).toBeVisible();
+});
+
 test('runs all tests once, polls progress, reopens history and reviews filtered results in the app', async ({ page }) => {
   const api = await mockBatchApi(page);
   await page.goto('/serial-batches/batch');
@@ -111,7 +140,7 @@ test('runs all tests once, polls progress, reopens history and reviews filtered 
   api.release();
   await expect(drawer.getByText('10 / 45', { exact: true })).toBeVisible();
   await expect(run).toBeDisabled();
-  expect(api.posts).toEqual([{ batch: 'batch', test: null }]);
+  expect(api.posts).toEqual([{ batch: 'batch', test: null, generate_images: false }]);
   await expect.poll(() => api.requests.filter((url) => url.endsWith('/job-one/')).length).toBeGreaterThan(1);
   await drawer.getByRole('button', { name: 'Back to batch', exact: true }).click();
   api.finish();
@@ -171,7 +200,7 @@ test('sends a selected test and handles another user starting the same batch wit
   api.release();
   await expect(drawer.getByRole('alert')).toContainText('already has an active analysis');
   await expect(drawer.getByText('10 / 45', { exact: true })).toBeVisible();
-  expect(api.posts).toEqual([{ batch: 'batch', test: 'test-one' }]);
+  expect(api.posts).toEqual([{ batch: 'batch', test: 'test-one', generate_images: false }]);
   await drawer.getByRole('button', { name: 'Refresh batch history' }).click();
   await expect(drawer.getByRole('button', { name: 'Run batch analysis', exact: true })).toBeDisabled();
   expect(api.posts).toHaveLength(1);

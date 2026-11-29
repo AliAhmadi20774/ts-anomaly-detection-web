@@ -34,11 +34,21 @@ def serial_summaries(job, serials):
     """Provide legacy dashboard coverage and per-test highlights for this page."""
     serials = list(serials)
     by_serial = defaultdict(dict)
+    images = defaultdict(list)
+    image_failures = defaultdict(int)
     tasks = job.items.filter(device_run_id__in=[serial.pk for serial in serials]).annotate(
         has_windows=Exists(WindowResult.objects.filter(analysis_run__batch_task_id=OuterRef("pk"))),
         has_anomaly=Exists(WindowResult.objects.filter(analysis_run__batch_task_id=OuterRef("pk"), status="anomaly")),
-    ).values("device_run_id", "test_id", "test_name", "section_name", "config_id", "status", "has_windows", "has_anomaly")
+    ).values("device_run_id", "test_id", "test_name", "section_name", "config_name", "config_id", "status", "has_windows", "has_anomaly",
+             "analysis__id", "analysis__image", "analysis__image_error")
     for task in tasks:
+        if task["status"] == "succeeded" and task["analysis__image"]:
+            images[task["device_run_id"]].append({
+                "analysis_id": str(task["analysis__id"]), "test_name": task["test_name"],
+                "section_name": task["section_name"], "config_name": task["config_name"],
+            })
+        if task["analysis__image_error"]:
+            image_failures[task["device_run_id"]] += 1
         test = by_serial[task["device_run_id"]].setdefault(task["test_id"], {
             "id": str(task["test_id"]), "name": task["test_name"], "total_sections": 0,
             "anomalous_sections": 0, "sections_with_anomaly": [], "status": "normal", "evaluated": True,
@@ -65,6 +75,8 @@ def serial_summaries(job, serials):
             "id": str(serial.pk), "serial_number": serial.saved_serial_number, "decision": serial.decision,
             "has_unassessed": serial.has_unassessed, "test_count": len(tests),
             "evaluated_tests": sum(test["evaluated"] for test in tests), "tests": tests,
+            "images": images[serial.pk], "image_failures": image_failures[serial.pk],
+            "images_requested": job.generate_images,
         })
     return output
 

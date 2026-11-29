@@ -8,3 +8,4 @@ protobuf==7.36.2
 # Both CPU and CUDA builds satisfy this version. Docker selects the wheel index.
 torch==2.15.0
 numpy==2.5.5
+matplotlib==3.11.2

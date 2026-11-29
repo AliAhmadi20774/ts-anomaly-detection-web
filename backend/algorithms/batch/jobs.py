@@ -33,7 +33,7 @@ class BatchAlreadyRunning(Exception):
         super().__init__("This batch already has an active analysis.")
 
 
-def create_batch_job(batch_id, test_id, user):
+def create_batch_job(batch_id, test_id, user, *, generate_images=False):
     """Persist the whole plan before returning; no inference runs in this call."""
     workers = getattr(settings, "ANALYSIS_BATCH_WORKERS", 4)
     if type(workers) is not int or workers < 1:
@@ -48,6 +48,7 @@ def create_batch_job(batch_id, test_id, user):
         configs = SectionModelConfig.objects.select_related("section").in_bulk({item.config_id for item in plan if item.config_id})
         job = BatchAnalysisRun.objects.create(
             batch=batch, test_id=test_id, test_name=test_names.get(test_id, ""), requested_by=user, max_workers=workers,
+            generate_images=generate_images,
         )
         BatchAnalysisTask.objects.bulk_create([
             BatchAnalysisTask(
@@ -112,7 +113,8 @@ def process_next_job() -> bool:
             ).update(status=item.status, error_message=item.error_message)
             heartbeat()
 
-        execute_batch_plan(job.batch_id, items, max_workers=job.max_workers, on_progress=heartbeat, on_item_finished=save_item)
+        execute_batch_plan(job.batch_id, items, max_workers=job.max_workers, on_progress=heartbeat,
+                           on_item_finished=save_item, generate_images=job.generate_images)
         owned.update(status="completed", finished_at=timezone.now(), heartbeat_at=timezone.now())
     except Exception:
         logger.exception("Batch analysis job %s failed.", job.pk)

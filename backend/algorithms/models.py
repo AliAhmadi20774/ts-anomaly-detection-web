@@ -261,6 +261,7 @@ class BatchAnalysisRun(models.Model):
     test_name = models.TextField(blank=True)
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     max_workers = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    generate_images = models.BooleanField(default=False)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     started_at = models.DateTimeField(null=True, blank=True)
@@ -347,6 +348,10 @@ class AnalysisRun(models.Model):
     started_at = models.DateTimeField(default=timezone.now, editable=False)
     finished_at = models.DateTimeField(null=True, blank=True, editable=False)
     error_message = models.TextField(blank=True)
+
+    # Private report output, separate from device model weight directories.
+    image = models.FileField(upload_to="analysis-images/%Y/%m/", max_length=255, blank=True)
+    image_error = models.BooleanField(default=False)
 
     class Meta:
         db_table = "analysis_runs"

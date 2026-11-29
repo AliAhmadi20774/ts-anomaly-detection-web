@@ -113,7 +113,7 @@ def _load_signal_data(items: list[BatchAnalysisItem]) -> SignalData:
         connections.close_all()
 
 
-def _execute(item: BatchAnalysisItem, model_cache: ModelCache, signal_data: SignalData) -> BatchAnalysisItem:
+def _execute(item: BatchAnalysisItem, model_cache: ModelCache, signal_data: SignalData, generate_images: bool) -> BatchAnalysisItem:
     """Own thread-local DB connections; reuse the batch's measured samples."""
     try:
         close_old_connections()
@@ -126,6 +126,7 @@ def _execute(item: BatchAnalysisItem, model_cache: ModelCache, signal_data: Sign
         analysis = run_analysis(
             item.test_run_id, item.config_id, model_cache=model_cache,
             batch_task_id=item.batch_task_id, signal_data=signal_data,
+            generate_image=generate_images,
         )
         return replace(item, analysis_run_id=analysis.pk, status="succeeded")
     except AnalysisExecutionError as error:
@@ -143,6 +144,7 @@ def run_batch_analysis(
     batch_id: UUID | str, *, test_id: UUID | str | None = None, max_workers: int = 4,
     model_cache: ModelCache = shared_model_cache,
     on_progress: Callable[[int, int], None] | None = None,
+    generate_images: bool = False,
 ) -> BatchAnalysisResult:
     """Analyze one test definition, or all tests, across every serial in a batch.
 
@@ -166,7 +168,8 @@ def run_batch_analysis(
         raise RuntimeError("run_batch_analysis must be called outside a database transaction.")
     batch = MeasurementBatch.objects.get(pk=batch_id)
     items = _plan(batch, test_id)
-    return execute_batch_plan(batch.pk, items, max_workers=max_workers, model_cache=model_cache, on_progress=on_progress)
+    return execute_batch_plan(batch.pk, items, max_workers=max_workers, model_cache=model_cache,
+                              on_progress=on_progress, generate_images=generate_images)
 
 
 def execute_batch_plan(
@@ -174,6 +177,7 @@ def execute_batch_plan(
     model_cache: ModelCache = shared_model_cache,
     on_progress: Callable[[int, int], None] | None = None,
     on_item_finished: Callable[[BatchAnalysisItem], None] | None = None,
+    generate_images: bool = False,
 ) -> BatchAnalysisResult:
     """Execute an already planned batch; persistence callbacks must succeed."""
     jobs = iter((index, item) for index, item in enumerate(items) if item.status == "pending")
@@ -201,7 +205,7 @@ def execute_batch_plan(
             job = next(jobs, None)
             if job is not None:
                 index, item = job
-                pending[executor.submit(_execute, item, model_cache, signal_data)] = index
+                pending[executor.submit(_execute, item, model_cache, signal_data, generate_images)] = index
 
         for _ in range(worker_count):
             submit_next()
