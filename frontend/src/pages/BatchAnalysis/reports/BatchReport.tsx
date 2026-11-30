@@ -29,7 +29,7 @@ export default function BatchReport({ id, batchId, revision, canViewReport }: {
     }, search ? 250 : 0);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [id, page, search, decision, test, sort, revision, retry]);
-  const reportPath = (serial: string, testId?: string) => `/serial-batches/${batchId}/analysis/${id}/serials/${serial}${testId ? `?test=${testId}` : ''}`;
+  const reportPath = (serial: string) => `/serial-batches/${batchId}/analysis/${id}/serials/${serial}`;
   return <section className="batch-report" aria-label="Batch report">
     <div className="batch-report-controls">
       <Input aria-label="Search report serials" placeholder="Search by serial number, section, or test" allowClear value={search}
@@ -59,10 +59,8 @@ export default function BatchReport({ id, batchId, revision, canViewReport }: {
             {item.name}: {item.status === 'missing_test' ? 'Missing' : item.status === 'unconfigured' ? 'No model'
               : !item.evaluated ? 'Not evaluated' : `${item.anomalous_sections}/${item.total_sections}`}
           </Tag>)}</Space> },
-        { title: 'Reports', render: (_, serial) => canViewReport ? <Space size={[12, 4]} wrap>
-          <Link to={reportPath(serial.id)}>Open report</Link>
-          {serial.tests.map((item) => <Link key={item.id} to={reportPath(serial.id, item.id)}>{item.name}</Link>)}
-        </Space> : <Tag>No report access</Tag> },
+        { title: 'Reports', render: (_, serial) => canViewReport
+          ? <Link to={reportPath(serial.id)}>Open all charts</Link> : <Tag>No report access</Tag> },
         { title: 'Images', render: (_, serial) => <Space direction="vertical" size={0}>
           {(serial.images?.length ?? 0) > 0 ? canViewReport ? <Dropdown trigger={['click']} menu={{
             items: serial.images.map((image) => ({ key: image.analysis_id,

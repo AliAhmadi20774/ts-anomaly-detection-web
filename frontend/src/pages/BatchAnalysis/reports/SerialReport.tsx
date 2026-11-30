@@ -42,7 +42,10 @@ export default function SerialReportPage() {
   }, [batchId, jobId, deviceId, user, canView, requestedTest, retry]);
   const test = report?.tests.find((item) => (item.test_run ?? item.test_id) === selected);
   const unavailable = test?.sections.filter((section) => section.decision === 'unassessed') ?? [];
-  const testSelector = <TestSelector tests={(report?.tests ?? []).map((item) => ({ id: item.test_run ?? item.test_id, name: item.test_name }))}
+  const testSelector = <TestSelector tests={(report?.tests ?? []).map((item) => ({
+    id: item.test_run ?? item.test_id, name: item.test_name,
+    anomalous: item.sections.some((section) => section.decision === 'anomaly'),
+  }))}
     value={selected ?? ''} onChange={setSelected} />;
   return <main className="serial-analysis-report" aria-label="Batch anomaly report">
     <header className="serial-analysis-report-header">

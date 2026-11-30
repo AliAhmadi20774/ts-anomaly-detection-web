@@ -237,12 +237,15 @@ test('shows saved report fields with the shared chart and existing mouse control
   const row = workspace.getByRole('row').filter({ hasText: 'SN-001' });
   await expect(row).toContainText('1/2 evaluated tests');
   await expect(row).toContainText('Current test: 1/1');
-  await row.getByRole('link', { name: 'Current test', exact: true }).click();
+  await expect(row.getByRole('link')).toHaveCount(1);
+  await row.getByRole('link', { name: 'Open all charts', exact: true }).click();
   const report = page.getByRole('main', { name: 'Batch anomaly report', exact: true });
   await expect(report.getByText(/Serial Number: SN-001/)).toBeVisible({ timeout: 30_000 });
   const chart = report.getByRole('img', { name: 'Signal chart', exact: true });
   await expect(chart.locator('canvas')).toBeVisible();
   await expect(report.getByRole('button', { name: 'Change test', exact: true })).toBeVisible();
+  await expect(report.getByRole('button', { name: 'Change test', exact: true }).getByText('Current test', { exact: true }))
+    .toHaveCSS('color', 'rgb(207, 19, 34)');
   await expect(report.getByRole('tablist')).toHaveCount(0);
   const bands = await chart.locator('canvas').first().evaluate((element) => {
     const canvas = element as HTMLCanvasElement;
@@ -290,16 +293,24 @@ test('shows saved report fields with the shared chart and existing mouse control
   await expect(chart.locator('canvas')).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('serial-report-mobile.png'), fullPage: true });
   await report.getByRole('button', { name: 'Change test', exact: true }).click();
+  await expect(report.getByRole('menuitem', { name: 'Current test', exact: true }).getByText('Current test', { exact: true }))
+    .toHaveCSS('color', 'rgb(207, 19, 34)');
+  await expect(report.getByRole('menuitem', { name: 'Other test', exact: true }).getByText('Other test', { exact: true }))
+    .not.toHaveCSS('color', 'rgb(207, 19, 34)');
   await report.getByRole('menuitem', { name: 'Other test', exact: true }).click();
   await expect(report.getByRole('status')).toContainText('No model is configured');
+  await expect(report.getByRole('button', { name: 'Change test', exact: true }).getByText('Other test', { exact: true }))
+    .not.toHaveCSS('color', 'rgb(207, 19, 34)');
   await report.getByRole('button', { name: 'Change test', exact: true }).click();
   await report.getByRole('menuitem', { name: 'Current test', exact: true }).click();
   await expect(chart.locator('canvas')).toBeVisible();
   expect(api.requests.filter((url) => url.endsWith('/test-runs/run/signals/signal/'))).toHaveLength(1);
   expect(api.requests.filter((url) => url.endsWith('/test-runs/run/signals/voltage/'))).toHaveLength(1);
   await report.getByRole('button', { name: 'Back to dashboard', exact: true }).click();
-  await workspace.getByRole('row').filter({ hasText: 'SN-002' }).getByRole('link', { name: 'Open report', exact: true }).click();
+  await workspace.getByRole('row').filter({ hasText: 'SN-002' }).getByRole('link', { name: 'Open all charts', exact: true }).click();
   await expect(report.getByText(/Serial Number: SN-002/)).toBeVisible();
+  await expect(report.getByRole('button', { name: 'Change test', exact: true }).getByText('Current test', { exact: true }))
+    .not.toHaveCSS('color', 'rgb(207, 19, 34)');
   await page.reload();
   await expect(report.getByText(/Serial Number: SN-002/)).toBeVisible({ timeout: 30_000 });
   expect(api.posts).toHaveLength(0);
