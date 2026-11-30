@@ -75,7 +75,7 @@ export interface ReportTest {
   test_run: string | null;
   test_name: string;
   sample_rate_hz: number | null;
-  signals: { id: string; name: string; sample_count: number; points: [number, number][]; error_message: string }[];
+  signals: { id: string; trace_id: string | null; name: string; sample_count: number; points: [number, number][]; error_message: string }[];
   sections: ReportSection[];
 }
 

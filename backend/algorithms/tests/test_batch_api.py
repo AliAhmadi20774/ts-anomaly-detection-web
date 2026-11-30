@@ -124,11 +124,18 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         return BatchAnalysisRun.objects.get(pk=response.data["id"])
 
     def test_optional_images_use_original_inference_and_are_private_job_scoped_downloads(self):
+        from algorithms.batch.images import save_analysis_image
         from algorithms.services.signal_data import SignalData
+        unrelated = SignalDefinition.objects.create(test=self.test, name="humidity_pct")
+        SignalTrace.objects.create(test_run=self.runs[0], signal_definition=unrelated, samples=[90, 90, 90, 90])
         job = self.image_job()
-        with patch.object(SignalData, "load", wraps=SignalData.load) as read:
+        with patch.object(SignalData, "load", wraps=SignalData.load) as read, \
+                patch("algorithms.batch.images.save_analysis_image", wraps=save_analysis_image) as render:
             self.execute().assert_called_once()
         read.assert_called_once()
+        self.assertEqual(render.call_count, 2)
+        for call in render.call_args_list:
+            self.assertEqual(call.args[2].features, ("current_a",))
         analyses = list(AnalysisRun.objects.all())
         self.assertEqual(len(analyses), 2)
         self.assertTrue(all(run.status == "succeeded" and run.image and not run.image_error for run in analyses))
@@ -369,6 +376,8 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(response.data["summary"], {"total": 2, "anomaly": 0, "normal": 2, "unassessed": 0})
 
     def test_report_uses_saved_bindings_bounds_thresholds_and_all_anomaly_intervals(self):
+        unrelated = SignalDefinition.objects.create(test=self.test, name="humidity_pct")
+        SignalTrace.objects.create(test_run=self.runs[0], signal_definition=unrelated, samples=[90, 90, 90, 90])
         job = self.create_job()
         self.execute()
         SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
@@ -380,6 +389,10 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["serial_number"], "SN-001")
         test, unconfigured = response.data["tests"]
+        self.assertEqual(len(test["signals"]), 1)
+        trace = SignalTrace.objects.get(test_run=self.runs[0], signal_definition=self.signal)
+        self.assertEqual(test["signals"][0]["id"], str(self.signal.pk))
+        self.assertEqual(test["signals"][0]["trace_id"], str(trace.pk))
         self.assertEqual(test["signals"][0]["points"], [[0, 1], [0.001, 2], [0.002, 3], [0.003, 4]])
         section = test["sections"][0]
         self.assertEqual((section["threshold"], section["start_time_s"], section["end_time_s"]), (2.5, 0, 0.004))

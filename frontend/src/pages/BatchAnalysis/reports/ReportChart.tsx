@@ -9,7 +9,7 @@ const SignalChart = lazy(() => import('@/components/SignalChart'));
 
 export default function ReportChart({ test, getSignals, testSelector }: {
   test: ReportTest;
-  getSignals: (id: string) => Promise<SignalTraceData[]>;
+  getSignals: (id: string, signalIds?: string[]) => Promise<SignalTraceData[]>;
   testSelector: ReactNode;
 }) {
   const hasSignals = test.signals.some((signal) => signal.points.length > 0);
@@ -20,13 +20,15 @@ export default function ReportChart({ test, getSignals, testSelector }: {
     let active = true;
     setSignals(undefined);
     setError(undefined);
-    if (hasSignals && test.test_run) getSignals(test.test_run).then((result) => {
-      if (active) setSignals(result);
+    if (hasSignals && test.test_run) getSignals(test.test_run, test.signals.flatMap((signal) => signal.trace_id ? [signal.trace_id] : [])).then((result) => {
+      if (active) setSignals(result.map((signal) => ({
+        ...signal, name: test.signals.find((input) => input.trace_id === signal.id)!.name,
+      })));
     }).catch((failure) => {
       if (active) setError(failure instanceof Error ? failure.message : 'Could not load signals.');
     });
     return () => { active = false; };
-  }, [test.test_run, hasSignals, getSignals, retry]);
+  }, [test.test_run, test.signals, hasSignals, getSignals, retry]);
   const sections = useMemo<SignalSection[]>(() => test.sections
     .filter((section) => section.window_count > 0 && section.start_time_s !== null && section.end_time_s !== null)
     .map((section) => ({ id: section.id, name: section.name, startTime: section.start_time_s!,

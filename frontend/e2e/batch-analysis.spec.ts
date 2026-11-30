@@ -23,6 +23,7 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
     if (path.endsWith('/test-runs/run/')) return respond({ flat_result_data: null });
     if (path.endsWith('/test-runs/run/signals/')) return respond([
       { id: 'signal', name: 'current_a', sample_count: 1001 }, { id: 'voltage', name: 'voltage_v', sample_count: 1001 },
+      { id: 'unrelated', name: 'humidity_pct', sample_count: 1001 },
     ]);
     if (path.endsWith('/test-runs/run/signals/signal/')) return respond({ id: 'signal', name: 'current_a',
       samples: Array.from({ length: 1001 }, (_, index) => 1 + Math.sin(index / 20) * 0.5) });
@@ -71,8 +72,10 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
       const second = url.searchParams.get('device_run') === 'serial-1';
       return respond({ device_run: second ? 'serial-1' : 'serial-0', serial_number: second ? 'SN-002' : 'SN-001', tests: [{
         test_id: 'test-one', test_run: 'run', test_name: 'Current test', sample_rate_hz: 1000,
-        signals: [{ id: 'signal', name: 'current_a', sample_count: 1000, error_message: '',
-          points: Array.from({ length: 500 }, (_, index) => [index / 500, 1 + Math.sin(index / 20) * 0.5]) }],
+        signals: [{ id: 'current-definition', trace_id: 'signal', name: 'current_a', sample_count: 1001, error_message: '',
+          points: Array.from({ length: 500 }, (_, index) => [index / 500, 1 + Math.sin(index / 20) * 0.5]) },
+        { id: 'voltage-definition', trace_id: 'voltage', name: 'voltage_v', sample_count: 1001, error_message: '',
+          points: [[0, 12], [1, 12]] }],
         sections: [{ id: 'item-0', analysis_id: 'analysis-0', name: 'Start', config_name: 'Current', status: 'succeeded',
           decision: second ? 'normal' : 'anomaly', threshold: 0.35, critical_threshold: 0.45, start_time_s: 0, end_time_s: 1, model: { algorithm_key: 'lstm_ae', version: 1 },
           window_count: 39, anomaly_count: second ? 0 : 3, max_score: second ? 0.2 : 0.5,
@@ -243,6 +246,7 @@ test('shows saved report fields with the shared chart and existing mouse control
   await expect(report.getByText(/Serial Number: SN-001/)).toBeVisible({ timeout: 30_000 });
   const chart = report.getByRole('img', { name: 'Signal chart', exact: true });
   await expect(chart.locator('canvas')).toBeVisible();
+  await expect(report.getByRole('button', { name: 'humidity_pct', exact: true })).toHaveCount(0);
   await expect(report.getByRole('button', { name: 'Change test', exact: true })).toBeVisible();
   await expect(report.getByRole('button', { name: 'Change test', exact: true }).getByText('Current test', { exact: true }))
     .toHaveCSS('color', 'rgb(207, 19, 34)');
@@ -306,6 +310,7 @@ test('shows saved report fields with the shared chart and existing mouse control
   await expect(chart.locator('canvas')).toBeVisible();
   expect(api.requests.filter((url) => url.endsWith('/test-runs/run/signals/signal/'))).toHaveLength(1);
   expect(api.requests.filter((url) => url.endsWith('/test-runs/run/signals/voltage/'))).toHaveLength(1);
+  expect(api.requests.some((url) => url.endsWith('/test-runs/run/signals/unrelated/'))).toBe(false);
   await report.getByRole('button', { name: 'Back to dashboard', exact: true }).click();
   await workspace.getByRole('row').filter({ hasText: 'SN-002' }).getByRole('link', { name: 'Open all charts', exact: true }).click();
   await expect(report.getByText(/Serial Number: SN-002/)).toBeVisible();

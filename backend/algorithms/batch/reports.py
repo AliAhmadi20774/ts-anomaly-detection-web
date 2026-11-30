@@ -8,7 +8,7 @@ from django.db.models import Case, CharField, Count, Exists, OuterRef, Subquery,
 
 from algorithms.models import WindowResult
 from algorithms.services.signal_data import SignalData
-from devices.models import DeviceRun
+from devices.models import DeviceRun, SignalTrace
 
 
 def report_serials(job):
@@ -169,13 +169,21 @@ def serial_report(job, device_run_id):
                 requirements[task.test_run_id].add(signal_id)
                 group["signals"][signal_id] = binding["signal_name"]
     data = SignalData.load(requirements)
+    trace_ids = {
+        (run_id, signal_id): str(trace_id)
+        for run_id, signal_id, trace_id in SignalTrace.objects.filter(
+            test_run_id__in=requirements,
+            signal_definition_id__in={signal_id for ids in requirements.values() for signal_id in ids},
+        ).values_list("test_run_id", "signal_definition_id", "id")
+    }
     for (run_id, _), group in groups.items():
         signals = []
         for signal_id, name in group["signals"].items():
             samples = data.traces.get((run_id, signal_id), ())
             valid = bool(samples) and all(math.isfinite(value) for value in samples)
             signals.append({
-                "id": str(signal_id), "name": name, "sample_count": len(samples),
+                "id": str(signal_id), "trace_id": trace_ids.get((run_id, signal_id)),
+                "name": name, "sample_count": len(samples),
                 "points": _signal_points(samples, group["sample_rate_hz"]) if valid else [],
                 "error_message": "" if valid else "Measured signal is missing, empty or contains invalid samples.",
             })
