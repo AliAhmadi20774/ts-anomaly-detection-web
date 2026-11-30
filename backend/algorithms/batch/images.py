@@ -139,10 +139,11 @@ def save_analysis_image(analysis, result, plot, *, serial_number, test_name):
         axis.set_ylabel("Model-space value")
         axis.set_xlabel("Time (s)")
         axis.grid(True, linestyle="--", alpha=0.3)
-        axis.legend(loc="upper right", bbox_to_anchor=(0.995, 0.94), fontsize=7,
-                    title=plot.features[0] if len(plot.features) == 1 else None, title_fontsize=7,
-                    handlelength=1.5, handletextpad=0.4, labelspacing=0.2, borderpad=0.4,
-                    framealpha=0.85, edgecolor="none")
+        figure.legend(loc="outside upper right", fontsize=7,
+                      ncols=min(4, 2 * len(plot.features)), frameon=False,
+                      title=plot.features[0] if len(plot.features) == 1 else None, title_fontsize=7,
+                      handlelength=1.5, handletextpad=0.4, labelspacing=0.2, borderpad=0.4,
+                      borderaxespad=0.2)
         axis.set_xlim(section["start_sample"] / result.source_sample_rate_hz,
                       section["end_sample"] / result.source_sample_rate_hz)
         output = BytesIO()
