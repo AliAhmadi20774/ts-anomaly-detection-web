@@ -101,8 +101,10 @@ def save_analysis_image(analysis, result, plot, *, serial_number, test_name):
         FigureCanvasAgg(figure)
         axis = figure.subplots()
         section = analysis.settings_snapshot["section"]
-        axis.set_title(f"Original vs Reconstructed - {serial_number} - {test_name} - {section['name']}",
-                       fontsize=12, parse_math=False)
+        title = f"{serial_number} - {test_name} - {section['name']}"
+        if len(plot.features) == 1:
+            title += f" - {plot.features[0]}"
+        axis.set_title(title, loc="left", fontsize=10, pad=6, parse_math=False)
         for feature, (original, predicted) in zip(plot.features, plot.series):
             for series, name in ((original, "Original"), (predicted, "Reconstructed")):
                 points = series.points(plot.period)
@@ -139,11 +141,10 @@ def save_analysis_image(analysis, result, plot, *, serial_number, test_name):
         axis.set_ylabel("Model-space value")
         axis.set_xlabel("Time (s)")
         axis.grid(True, linestyle="--", alpha=0.3)
-        figure.legend(loc="outside upper right", fontsize=7,
-                      ncols=min(4, 2 * len(plot.features)), frameon=False,
-                      title=plot.features[0] if len(plot.features) == 1 else None, title_fontsize=7,
-                      handlelength=1.5, handletextpad=0.4, labelspacing=0.2, borderpad=0.4,
-                      borderaxespad=0.2)
+        axis.legend(loc="lower right", bbox_to_anchor=(1, 1.005), fontsize=7,
+                    ncols=min(4, 2 * len(plot.features)), frameon=False,
+                    handlelength=1.5, handletextpad=0.4, labelspacing=0.2,
+                    borderpad=0, borderaxespad=0)
         axis.set_xlim(section["start_sample"] / result.source_sample_rate_hz,
                       section["end_sample"] / result.source_sample_rate_hz)
         output = BytesIO()

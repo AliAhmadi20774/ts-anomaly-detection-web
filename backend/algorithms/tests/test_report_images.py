@@ -73,8 +73,8 @@ class ReconstructionPlotTests(TestCase):
             result = savefig(figure, *args, **kwargs)
             # savefig restores DPI; redraw before comparing artist pixel bounds.
             figure.canvas.draw()
-            legend = figure.legends[0]
-            captured["legend_title"] = legend.get_title().get_text()
+            legend = axis.get_legend()
+            captured["title"] = axis.get_title(loc="left")
             captured["plot_width"] = axis.get_position().width
             bounds = axis.get_window_extent()
             legend_bounds = legend.get_window_extent()
@@ -83,14 +83,16 @@ class ReconstructionPlotTests(TestCase):
                 figure.bbox.contains(legend_bounds.x0, legend_bounds.y0)
                 and figure.bbox.contains(legend_bounds.x1, legend_bounds.y1)
             )
-            captured["legend_overlaps_title"] = legend_bounds.overlaps(axis.title.get_window_extent())
+            captured["legend_overlaps_title"] = legend_bounds.overlaps(axis._left_title.get_window_extent())
+            captured["header_fraction"] = (figure.bbox.y1 - bounds.y1) / figure.bbox.height
             return result
 
         with patch.object(Figure, "savefig", capture):
             save_analysis_image(analysis, result, plot, serial_number="SN-001", test_name="Test")
         self.assertEqual(captured["axes"], 1)
         self.assertEqual(captured["labels"], ["Original", "Reconstructed"])
-        self.assertEqual(captured["legend_title"], "current_a")
+        self.assertIn("current_a", captured["title"])
+        self.assertLess(captured["header_fraction"], 0.07)
         self.assertGreater(captured["plot_width"], 0.9)
         self.assertTrue(captured["legend_above_plot"])
         self.assertTrue(captured["legend_inside_image"])
