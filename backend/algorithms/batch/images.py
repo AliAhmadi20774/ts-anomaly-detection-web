@@ -106,7 +106,8 @@ def save_analysis_image(analysis, result, plot, *, serial_number, test_name):
         for feature, (original, predicted) in zip(plot.features, plot.series):
             for series, name in ((original, "Original"), (predicted, "Reconstructed")):
                 points = series.points(plot.period)
-                axis.plot(*zip(*points), label=f"{name} ({feature})", linewidth=1.2)
+                label = name if len(plot.features) == 1 else f"{name} ({feature})"
+                axis.plot(*zip(*points), label=label, linewidth=1.2)
 
         # Draw warning bands first, so critical bands win when windows overlap.
         for critical in (False, True):
@@ -138,7 +139,10 @@ def save_analysis_image(analysis, result, plot, *, serial_number, test_name):
         axis.set_ylabel("Model-space value")
         axis.set_xlabel("Time (s)")
         axis.grid(True, linestyle="--", alpha=0.3)
-        axis.legend(bbox_to_anchor=(1.05, 1), loc="upper left", fontsize=9)
+        axis.legend(loc="upper right", bbox_to_anchor=(0.995, 0.94), fontsize=7,
+                    title=plot.features[0] if len(plot.features) == 1 else None, title_fontsize=7,
+                    handlelength=1.5, handletextpad=0.4, labelspacing=0.2, borderpad=0.4,
+                    framealpha=0.85, edgecolor="none")
         axis.set_xlim(section["start_sample"] / result.source_sample_rate_hz,
                       section["end_sample"] / result.source_sample_rate_hz)
         output = BytesIO()

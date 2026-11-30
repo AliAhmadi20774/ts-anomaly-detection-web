@@ -70,12 +70,25 @@ class ReconstructionPlotTests(TestCase):
             axis = figure.axes[0]
             captured["labels"] = axis.get_legend_handles_labels()[1]
             captured["scores"] = [text.get_text() for text in axis.texts]
-            return savefig(figure, *args, **kwargs)
+            result = savefig(figure, *args, **kwargs)
+            legend = axis.get_legend()
+            captured["legend_title"] = legend.get_title().get_text()
+            captured["plot_width"] = axis.get_position().width
+            bounds = axis.get_window_extent()
+            legend_bounds = legend.get_window_extent()
+            captured["legend_inside_plot"] = (
+                bounds.contains(legend_bounds.x0, legend_bounds.y0)
+                and bounds.contains(legend_bounds.x1, legend_bounds.y1)
+            )
+            return result
 
         with patch.object(Figure, "savefig", capture):
             save_analysis_image(analysis, result, plot, serial_number="SN-001", test_name="Test")
         self.assertEqual(captured["axes"], 1)
-        self.assertEqual(captured["labels"], ["Original (current_a)", "Reconstructed (current_a)"])
+        self.assertEqual(captured["labels"], ["Original", "Reconstructed"])
+        self.assertEqual(captured["legend_title"], "current_a")
+        self.assertGreater(captured["plot_width"], 0.9)
+        self.assertTrue(captured["legend_inside_plot"])
         self.assertEqual(captured["scores"], ["0.10000", "0.40000", "0.60000"])
         image = Image.open(BytesIO(saved[0][1])).convert("RGB")
         self.assertEqual(saved[0][0], "image-test.png")
