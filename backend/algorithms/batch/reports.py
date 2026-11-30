@@ -42,12 +42,13 @@ def serial_summaries(job, serials):
     ).values("device_run_id", "test_id", "test_name", "section_name", "config_name", "config_id", "status", "has_windows", "has_anomaly",
              "analysis__id", "analysis__image", "analysis__image_error")
     for task in tasks:
-        if task["status"] == "succeeded" and task["analysis__image"]:
+        # Like the legacy dashboard, list images only for anomalous sections.
+        if task["status"] == "succeeded" and task["has_anomaly"] and task["analysis__image"]:
             images[task["device_run_id"]].append({
                 "analysis_id": str(task["analysis__id"]), "test_name": task["test_name"],
                 "section_name": task["section_name"], "config_name": task["config_name"],
             })
-        if task["analysis__image_error"]:
+        if task["has_anomaly"] and task["analysis__image_error"]:
             image_failures[task["device_run_id"]] += 1
         test = by_serial[task["device_run_id"]].setdefault(task["test_id"], {
             "id": str(task["test_id"]), "name": task["test_name"], "total_sections": 0,

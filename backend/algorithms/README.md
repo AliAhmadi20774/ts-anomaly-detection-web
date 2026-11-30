@@ -773,7 +773,9 @@ moving files or adding database relationships.
 
 Enable **Generate images** before running a batch (off by default). The API accepts
 `generate_images: true` on `POST /api/batch-analysis-runs/`. Each successful section
-gets a PNG with its input, mean reconstruction, window MSE and both thresholds.
+gets a legacy-style PNG: input and mean reconstruction share one plot, with
+window boundaries, score labels and yellow/red bands from the two thresholds.
+Only bound model-input signals are plotted; there is no separate MSE panel.
 Normal and anomalous sections are included. PDF export is not part of this feature.
 
 Images reuse predictions from the original inference; neither data nor models
@@ -784,7 +786,9 @@ Time is in seconds at the processed sample rate, anchored to the section start.
 Display sampling keeps first/last/min/max per bucket to retain peaks with bounded
 plot memory. Scoring always uses every complete window, independently of plotting.
 
-View and download PNGs from the dashboard's **Images** column. Files live under
+Like the legacy dashboard, the **Images** column links only sections with saved
+anomalous windows. Normal-section files remain stored but are not listed.
+View and download PNGs from that column. Files live under
 `MEDIA_ROOT/analysis-images/`, separate from device weight directories, and survive
 container replacement through the existing private-storage mount. Back up this
 folder with the database. The authenticated, job-scoped `/image/?analysis=<uuid>`

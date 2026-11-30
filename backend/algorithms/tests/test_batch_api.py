@@ -168,6 +168,21 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         analysis.image.storage.delete(analysis.image.name)
         self.assertEqual(self.client.get(image_url, {"analysis": analysis.pk}).status_code, 404)
 
+    def test_dashboard_lists_only_images_of_sections_with_saved_anomalies(self):
+        SignalTrace.objects.filter(test_run=self.runs[1]).update(samples=[0, 0, 0, 0])
+        job = self.image_job()
+        self.execute()
+        self.assertEqual(AnalysisRun.objects.exclude(image="").count(), 2)
+        # The saved scores decide visibility even after the current configuration changes.
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
+        with patch("algorithms.services.inference.load_model", side_effect=AssertionError("No re-inference")):
+            response = self.client.get(reverse("batch-analysis-run-serials", args=[job.pk]))
+        self.assertEqual(response.status_code, 200)
+        rows = {row["serial_number"]: row for row in response.data["results"]}
+        self.assertEqual(len(rows["SN-001"]["images"]), 1)
+        self.assertEqual(rows["SN-002"]["images"], [])
+        self.assertTrue(rows["SN-002"]["images_requested"])
+
     def test_image_failure_is_visible_without_losing_analysis_results(self):
         job = self.image_job()
         with patch("algorithms.batch.images.save_analysis_image", side_effect=OSError("Private storage path")), \

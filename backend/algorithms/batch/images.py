@@ -92,24 +92,21 @@ class ReconstructionPlot:
 
 
 def save_analysis_image(analysis, result, plot, *, serial_number, test_name):
-    """Save a private PNG. Caller persists the file reference with its results."""
-    # Keep the plotting dependency and work out of the normal, image-free path.
+    """Save a legacy-style signal comparison. Caller persists its file reference."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
     with _render_lock:
-        figure = Figure(figsize=(14, 2.7 * len(plot.features) + 2.5), layout="constrained", facecolor="white")
+        figure = Figure(figsize=(12, 6), layout="constrained", facecolor="white")
         FigureCanvasAgg(figure)
-        axes = figure.subplots(len(plot.features) + 1, 1, sharex=True, squeeze=False)[:, 0]
+        axis = figure.subplots()
         section = analysis.settings_snapshot["section"]
-        title = f"{serial_number} · {test_name} · {section['name']} · {analysis.settings_snapshot['config_name']}"
-        figure.suptitle(title, fontsize=14, color="#1d2939", parse_math=False)
-        for axis in axes:
-            axis.grid(color="#e6ebf2", linewidth=0.6)
-            axis.set_axisbelow(True)
-            axis.tick_params(colors="#667085", labelsize=9)
-            for spine in axis.spines.values():
-                spine.set_color("#e6ebf2")
+        axis.set_title(f"Original vs Reconstructed - {serial_number} - {test_name} - {section['name']}",
+                       fontsize=12, parse_math=False)
+        for feature, (original, predicted) in zip(plot.features, plot.series):
+            for series, name in ((original, "Original"), (predicted, "Reconstructed")):
+                points = series.points(plot.period)
+                axis.plot(*zip(*points), label=f"{name} ({feature})", linewidth=1.2)
 
         # Draw warning bands first, so critical bands win when windows overlap.
         for critical in (False, True):
@@ -123,32 +120,30 @@ def save_analysis_image(analysis, result, plot, *, serial_number, test_name):
                 else:
                     ranges.append([start, end])
             for start, end in ranges:
-                for axis in axes:
-                    axis.axvspan(start, end, color="#ef4444" if critical else "#faad14", alpha=0.14 if critical else 0.22, linewidth=0)
+                axis.axvspan(start, end, color="red" if critical else "yellow", alpha=0.15, linewidth=0)
 
-        for axis, feature, (original, predicted) in zip(axes, plot.features, plot.series):
-            for series, label, color in ((original, "Input", "#1677ff"), (predicted, "Reconstructed", "#00b894")):
-                points = series.points(plot.period)
-                axis.plot(*zip(*points), label=label, color=color, linewidth=1)
-            axis.set_title(feature, loc="left", fontsize=11, color="#344054", parse_math=False)
-            axis.set_ylabel("Model-space value", fontsize=9, color="#667085")
-            axis.legend(loc="upper right", frameon=False, fontsize=9)
-
-        scores = _Envelope(result.windows[0].start_time_s, result.windows[-1].end_time_s)
-        for window in result.windows:
-            scores.add((window.start_time_s + window.end_time_s) / 2, window.score)
-        axes[-1].plot(*zip(*scores.points(math.inf)), color="#1677ff", linewidth=1, label="Window MSE")
-        for value, label, color in ((result.threshold, "Threshold 1", "#d48806"),
-                                    (result.critical_threshold, "Threshold 2", "#ef4444")):
-            axes[-1].axhline(value, label=f"{label}: {value:g}", color=color, linestyle="--", linewidth=1)
-        axes[-1].set_ylabel("MSE", fontsize=9, color="#667085")
-        axes[-1].set_xlabel("Time (s)", fontsize=10, color="#667085")
-        axes[-1].legend(loc="upper right", frameon=False, fontsize=9)
-        axes[-1].set_xlim(section["start_sample"] / result.source_sample_rate_hz,
-                          section["end_sample"] / result.source_sample_rate_hz)
+        # Bound guides and labels for long recordings; bands retain every scored window.
+        step = max(1, math.ceil(len(result.windows) / 60))
+        guides = list(result.windows[::step])
+        if guides[-1] is not result.windows[-1]:
+            guides.append(result.windows[-1])
+        for boundary in sorted({time for window in guides for time in (window.start_time_s, window.end_time_s)}):
+            axis.axvline(boundary, linestyle="--", color="black", linewidth=0.8, alpha=0.3)
+        for index, window in enumerate(guides):
+            axis.text((window.start_time_s + window.end_time_s) / 2, 0.98 if index % 2 == 0 else 0.02,
+                      f"{window.score:.5f}", transform=axis.get_xaxis_transform(), ha="center",
+                      va="top" if index % 2 == 0 else "bottom", fontsize=6,
+                      color="black" if index % 2 == 0 else "red",
+                      bbox={"facecolor": "white", "alpha": 0.5, "edgecolor": "none", "boxstyle": "round,pad=0.2"})
+        axis.set_ylabel("Model-space value")
+        axis.set_xlabel("Time (s)")
+        axis.grid(True, linestyle="--", alpha=0.3)
+        axis.legend(bbox_to_anchor=(1.05, 1), loc="upper left", fontsize=9)
+        axis.set_xlim(section["start_sample"] / result.source_sample_rate_hz,
+                      section["end_sample"] / result.source_sample_rate_hz)
         output = BytesIO()
         try:
-            figure.savefig(output, format="png", dpi=150)
+            figure.savefig(output, format="png", dpi=300)
         finally:
             figure.clear()
         analysis.image.save(f"{analysis.pk}.png", ContentFile(output.getvalue()), save=False)

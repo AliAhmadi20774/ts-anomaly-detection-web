@@ -1,6 +1,7 @@
 from io import BytesIO
 from types import SimpleNamespace
 from unittest import TestCase
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -48,7 +49,8 @@ class ReconstructionPlotTests(TestCase):
         plot.finish()
         self.assertEqual(plot.series[0][0].points(plot.period), [(1, 1), (1.5, 2)])
 
-    def test_png_has_signal_score_panels_and_yellow_red_severity_bands(self):
+    def test_png_overlays_original_reconstruction_window_scores_and_severity_on_one_axis(self):
+        from matplotlib.figure import Figure
         plot = self.plot()
         plot.append([[1], [2], [3], [4]], [[1], [1], [2], [3]])
         plot.finish()
@@ -60,11 +62,25 @@ class ReconstructionPlotTests(TestCase):
             (10, 12, 0.1, "normal"), (12, 15, 0.4, "anomaly"), (15, 20, 0.6, "anomaly"),
         ))
         result = SimpleNamespace(windows=windows, source_sample_rate_hz=10, threshold=0.35, critical_threshold=0.5)
-        save_analysis_image(analysis, result, plot, serial_number="SN-001", test_name="Test")
+        captured = {}
+        savefig = Figure.savefig
+
+        def capture(figure, *args, **kwargs):
+            captured["axes"] = len(figure.axes)
+            axis = figure.axes[0]
+            captured["labels"] = axis.get_legend_handles_labels()[1]
+            captured["scores"] = [text.get_text() for text in axis.texts]
+            return savefig(figure, *args, **kwargs)
+
+        with patch.object(Figure, "savefig", capture):
+            save_analysis_image(analysis, result, plot, serial_number="SN-001", test_name="Test")
+        self.assertEqual(captured["axes"], 1)
+        self.assertEqual(captured["labels"], ["Original (current_a)", "Reconstructed (current_a)"])
+        self.assertEqual(captured["scores"], ["0.10000", "0.40000", "0.60000"])
         image = Image.open(BytesIO(saved[0][1])).convert("RGB")
         self.assertEqual(saved[0][0], "image-test.png")
-        self.assertEqual(image.size[0], 2100)
+        self.assertEqual(image.size, (3600, 1800))
         colors = set(image.getdata())
-        for expected in ((254, 236, 203), (252, 228, 228)):
+        for expected in ((255, 255, 216), (255, 216, 216)):
             # Agg rounds alpha blending to integer color channels.
             self.assertTrue(any(all(abs(a - b) <= 2 for a, b in zip(color, expected)) for color in colors), expected)
