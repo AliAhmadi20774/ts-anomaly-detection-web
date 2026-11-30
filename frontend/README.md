@@ -33,5 +33,5 @@ Browser tests require Playwright browsers or a Chrome installation selected with
 `E2E_BROWSER_CHANNEL=chrome`. Unit tests also use a browser through Vitest.
 
 The application started from Ant Design Pro. Unused example pages, mock APIs and
-template tools have been removed. Upstream attribution is retained in
-`UPSTREAM.json` and `LICENSE`.
+template tools have been removed. The upstream MIT license and attribution are
+retained in `LICENSE`.
