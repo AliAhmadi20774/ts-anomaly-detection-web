@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiRequest } from './client';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.cookie = 'csrftoken=; Max-Age=0; path=/';
+});
 
 describe('API request bodies', () => {
   it('lets the browser set the multipart boundary and includes the CSRF cookie', async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal('fetch', fetch);
-    vi.stubGlobal('document', { cookie: 'csrftoken=csrf-value' });
+    document.cookie = 'csrftoken=csrf-value; path=/';
     const data = new FormData();
     data.append('files', new Blob(['sample']), 'sample.dat');
     await apiRequest('/dat/preview/', { method: 'POST', data });
@@ -21,7 +24,7 @@ describe('API request bodies', () => {
   it('keeps existing JSON requests unchanged', async () => {
     const fetch = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetch);
-    vi.stubGlobal('document', { cookie: '' });
+    document.cookie = 'csrftoken=; Max-Age=0; path=/';
     await apiRequest('/device-types/', { method: 'POST', data: { name: 'Motor' } });
     expect(fetch.mock.calls[0][1].headers['Content-Type']).toBe('application/json');
     expect(fetch.mock.calls[0][1].body).toBe('{"name":"Motor"}');

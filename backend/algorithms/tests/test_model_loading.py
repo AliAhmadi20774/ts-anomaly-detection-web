@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from io import BytesIO, StringIO
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -8,8 +8,6 @@ from uuid import uuid4
 import torch
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
-from django.core.management import call_command
-from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
 from algorithms.services.artifacts import register_weights
@@ -114,20 +112,6 @@ class ModelLoadingTests(TestCase):
         open_file.assert_called_once_with("device1/lstm_ae/v1/weights.bin", "rb")
         self.assertFalse(model.training)
 
-    def test_check_command_reports_success_without_running_inference(self):
-        self.register()
-        output = StringIO()
-        call_command("check_model_weights", str(self.version.pk), stdout=output)
-        self.assertIn("weights loaded for lstm_ae", output.getvalue())
-        self.assertIn("2 feature(s)", output.getvalue())
-
-    def test_check_command_reports_missing_version_and_invalid_weights(self):
-        with self.assertRaisesMessage(CommandError, "Model version does not exist"):
-            call_command("check_model_weights", str(uuid4()), stdout=StringIO())
-        self.register(b"not a checkpoint")
-        with self.assertRaisesMessage(CommandError, "supported tensor checkpoint"):
-            call_command("check_model_weights", str(self.version.pk), stdout=StringIO())
-
     def test_another_algorithm_uses_the_same_database_and_storage_loading_path(self):
         self.version.algorithm = Algorithm.objects.create(key="example_detector", name="Example Detector")
         self.version.architecture_params = {"custom_parameter": 7}
@@ -178,10 +162,3 @@ class ModelLoadingTests(TestCase):
             self.assertRaisesMessage(ValidationError, "features do not match"),
         ):
             load_model_version(self.version.pk)
-
-    def test_generic_command_supports_a_runtime_without_lstm_attributes(self):
-        runtime = ExampleRuntime("example_detector", ("pressure",))
-        output = StringIO()
-        with patch("algorithms.management.commands.check_model_weights.load_model_version", return_value=runtime):
-            call_command("check_model_weights", str(self.version.pk), stdout=output)
-        self.assertEqual(output.getvalue().strip(), "Model weights loaded for example_detector: 1 feature(s).")

@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import { defineConfig } from '@umijs/max';
 import defaultSettings from './defaultSettings';
 import proxy from './proxy';
@@ -7,7 +6,6 @@ import routes from './routes';
 const { UMI_ENV = 'dev' } = process.env;
 
 export default defineConfig({
-  alias: { '@root': join(__dirname, '..') },
   hash: true,
   publicPath: '/',
   routes,
@@ -40,11 +38,5 @@ export default defineConfig({
   // Keep eager loading in development to prevent lazy-chunk HMR reload loops.
   utoopack: {
     devServer: { dynamicHmrChunkLists: false, lazyDynamicImports: false },
-  },
-  define: {
-    'process.env.COMMIT_HASH': '',
-    __APP_VERSION__: require('../package.json').version,
-    __UMI_VERSION__: require('@umijs/max/package.json').version,
-    __UTOO_VERSION__: require('@utoo/pack/package.json').version,
   },
 });

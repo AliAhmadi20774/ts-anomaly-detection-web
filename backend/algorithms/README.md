@@ -81,10 +81,6 @@ a framework-independent example loading function at the selection boundary to
 exercise the same database/storage path. This example is not a production
 detection algorithm.
 
-```powershell
-docker compose exec -T backend python manage.py check_model_weights <model-version-uuid>
-```
-
 The algorithm-specific LSTM loader is
 `algorithms.runtimes.lstm_ae.load_lstm_ae(source, architecture_params=..., input_spec=...)`.
 It uses the pinned PyTorch runtime. It accepts a tensor `state_dict` or
@@ -201,11 +197,8 @@ or save analysis records. Model loading still does not execute predictions.
 An unconfigured preprocessing profile remains unchanged: weight loading and a
 supplied preprocessed batch do not establish the correct raw-data training recipe.
 
-`check_model_weights` reports missing versions, unavailable files, byte-count
-mismatches and incompatible checkpoints. Its output uses the common runtime
-identity without inspecting LSTM architecture attributes. This standalone
-diagnostic command is temporary and will be removed after an analysis entry point
-provides the required checks. Only `lstm_ae` currently has a production
+The shared loading service reports missing versions, unavailable files, byte-count
+mismatches and incompatible checkpoints during analysis. Only `lstm_ae` currently has a production
 loader; other algorithms fail explicitly until their loaders are registered.
 
 ## Section analysis configuration
@@ -500,7 +493,6 @@ reads also require `algorithms.view_windowresult`. Existing application-wide
 model permissions apply. Saved results cannot be edited/deleted through the API.
 
 The inference service and its tests are permanent application code.
-`check_model_weights` is a temporary independent loading diagnostic;
 `register_model_weights` remains a weight-registration tool. The two
 `sample_data.generate_sample_*` modules generate test fixtures and are not part
 of production inference. No automatic legacy transfer scripts are required.

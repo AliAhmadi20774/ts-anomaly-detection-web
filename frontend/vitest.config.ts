@@ -3,24 +3,9 @@ import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  plugins: [
-    {
-      name: 'vitest-md-raw-loader',
-      transform(code, id) {
-        if (!id.endsWith('.md')) {
-          return null;
-        }
-        return {
-          code: `export default ${JSON.stringify(String(code))};`,
-          map: null,
-        };
-      },
-    },
-  ],
   resolve: {
     alias: {
       '@': join(__dirname, 'src'),
-      '@root': join(__dirname),
       '@@': join(__dirname, 'src', '.umi'),
     },
   },
@@ -43,7 +28,6 @@ export default defineConfig({
         'src/.umi/**',
         'src/.umi-test/**',
         'src/.umi-production/**',
-        'src/services/ant-design-pro/**',
         'src/**/*.d.ts',
         'src/**/index.style.ts',
       ],

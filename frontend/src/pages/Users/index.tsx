@@ -63,6 +63,7 @@ export default function UsersPage() {
     {
       title: 'Full name',
       dataIndex: 'name',
+      width: 200,
       search: false,
       ellipsis: true,
       render: (_, record) =>
@@ -176,7 +177,7 @@ export default function UsersPage() {
         debounceTime={300}
         options={{ density: false, fullScreen: false, setting: false }}
         pagination={{ defaultPageSize: 20, showSizeChanger: true, pageSizeOptions: [20, 50, 100] }}
-        scroll={{ x: 960 }}
+        scroll={{ x: 'max-content' }}
         request={async (params) => {
           setLoadError(undefined);
           const result = await users.list({
