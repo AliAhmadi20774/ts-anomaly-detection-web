@@ -5,6 +5,7 @@ interface ApiOptions {
   data?: unknown;
   params?: Record<string, QueryValue>;
   signal?: AbortSignal;
+  responseType?: 'json' | 'blob';
 }
 
 export class ApiError extends Error {
@@ -37,7 +38,7 @@ export async function apiRequest<T>(path: string, options: ApiOptions = {}): Pro
   for (const [key, value] of Object.entries(params || {})) {
     if (value !== undefined && value !== '') query.set(key, String(value));
   }
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = { Accept: options.responseType === 'blob' ? 'application/pdf, application/json' : 'application/json' };
   const isFormData = data instanceof FormData;
   if (data !== undefined && !isFormData) headers['Content-Type'] = 'application/json';
   if (method !== 'GET') headers['X-CSRFToken'] = csrfCookie();
@@ -53,6 +54,7 @@ export async function apiRequest<T>(path: string, options: ApiOptions = {}): Pro
     throw new ApiError(0, undefined, 'Unable to reach the server. Please try again.');
   }
   if (response.status === 204) return undefined as T;
+  if (response.ok && options.responseType === 'blob') return await response.blob() as T;
   const result: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {
     const message = errorMessage(result, response.status);

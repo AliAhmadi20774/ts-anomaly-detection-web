@@ -3,6 +3,7 @@ import { DownloadOutlined } from '@ant-design/icons';
 import { Alert, Button, Dropdown, Image, Input, Select, Space, Table, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import { batchAnalyses, type ReportSerial, type ReportSerials } from '@/services/batchAnalyses';
+import SerialPdfButton from './SerialPdfButton';
 
 export default function BatchReport({ id, batchId, revision, canViewReport }: {
   id: string; batchId: string; revision: string; canViewReport: boolean;
@@ -60,7 +61,9 @@ export default function BatchReport({ id, batchId, revision, canViewReport }: {
               : !item.evaluated ? 'Not evaluated' : `${item.anomalous_sections}/${item.total_sections}`}
           </Tag>)}</Space> },
         { title: 'Reports', render: (_, serial) => canViewReport
-          ? <Link to={reportPath(serial.id)}>Open all charts</Link> : <Tag>No report access</Tag> },
+          ? <Space size="small" wrap><Link to={reportPath(serial.id)}>Open all charts</Link>
+            <SerialPdfButton jobId={id} deviceId={serial.id} serialNumber={serial.serial_number} />
+          </Space> : <Tag>No report access</Tag> },
         { title: 'Images', render: (_, serial) => <Space direction="vertical" size={0}>
           {(serial.images?.length ?? 0) > 0 ? canViewReport ? <Dropdown trigger={['click']} menu={{
             items: serial.images.map((image) => ({ key: image.analysis_id,

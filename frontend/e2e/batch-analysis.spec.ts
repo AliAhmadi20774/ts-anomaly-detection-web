@@ -55,6 +55,9 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
       return respond(paged(rows.slice(offset, offset + 20), rows.length));
     }
     if (path.endsWith('/batch-analysis-runs/job-one/')) return respond(job());
+    if (path.endsWith('/batch-analysis-runs/job-one/pdf/')) return route.fulfill({ contentType: 'application/pdf',
+      headers: { 'Content-Disposition': 'attachment; filename="anomaly-report.pdf"', 'Cache-Control': 'no-store' },
+      body: '%PDF-1.7\n%%EOF' });
     if (path.endsWith('/batch-analysis-runs/job-one/image/')) return route.fulfill({ contentType: 'image/png',
       body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1cAAAAASUVORK5CYII=', 'base64') });
     if (path.endsWith('/batch-analysis-runs/job-one/serials/')) {
@@ -126,6 +129,38 @@ test('optionally generates PNG images and previews saved images without running 
   expect(api.posts).toHaveLength(1);
   await page.keyboard.press('Escape');
   await expect(page.getByText('Image generation failed (1)', { exact: true })).toBeVisible();
+});
+
+test('downloads a PDF only for the chosen serial on demand from the dashboard and chart page', async ({ page }) => {
+  const api = await mockBatchApi(page, { saved: true });
+  await page.goto('/serial-batches/batch/analysis');
+  const dashboard = page.getByRole('main', { name: 'Batch anomaly detection', exact: true });
+  const first = dashboard.getByRole('button', { name: 'Download PDF for SN-001', exact: true });
+  await expect(first).toBeVisible({ timeout: 30_000 });
+  expect(api.requests.some((url) => url.includes('/pdf/'))).toBe(false);
+  for (const [serial, id] of [['SN-001', 'serial-0'], ['SN-002', 'serial-1']]) {
+    const downloading = page.waitForEvent('download');
+    await dashboard.getByRole('button', { name: `Download PDF for ${serial}`, exact: true }).click();
+    const download = await downloading;
+    expect(download.suggestedFilename()).toBe(`${serial}-anomaly-report.pdf`);
+    expect(api.requests.filter((url) => url.endsWith(`/pdf/?device_run=${id}`))).toHaveLength(1);
+  }
+  await dashboard.getByRole('row').filter({ hasText: 'SN-001' }).getByRole('link', { name: 'Open all charts', exact: true }).click();
+  const report = page.getByRole('main', { name: 'Batch anomaly report', exact: true });
+  const button = report.getByRole('button', { name: 'Download PDF for SN-001', exact: true });
+  await expect(button).toBeVisible();
+  await page.route('**/batch-analysis-runs/job-one/pdf/**', route => route.fulfill({ status: 503,
+    json: { detail: 'PDF service temporarily unavailable.' } }));
+  await button.click();
+  await expect(page.getByText('PDF service temporarily unavailable.', { exact: true })).toBeVisible();
+  await expect(button).toBeEnabled();
+  await page.unroute('**/batch-analysis-runs/job-one/pdf/**');
+  const downloading = page.waitForEvent('download');
+  await button.click();
+  expect((await downloading).suggestedFilename()).toBe('SN-001-anomaly-report.pdf');
+  expect(api.requests.filter((url) => url.endsWith('/pdf/?device_run=serial-0'))).toHaveLength(2);
+  expect(api.posts).toHaveLength(0);
+  expect(api.requests.some((url) => url.includes('/image/'))).toBe(false);
 });
 
 test('runs all tests once, polls progress, reopens history and reviews filtered results in the app', async ({ page }) => {
@@ -218,6 +253,7 @@ test('read-only permissions show saved results without execution controls or una
   await expect(drawer.getByRole('row').filter({ hasText: 'SN-001' }).first()).toBeVisible();
   await expect(drawer.getByRole('button', { name: 'Run batch analysis', exact: true })).toHaveCount(0);
   await expect(drawer.getByRole('button', { name: 'Expand row', exact: true })).toHaveCount(0);
+  await expect(drawer.getByRole('button', { name: /^Download PDF for/ })).toHaveCount(0);
   expect(api.requests.some((url) => url.includes('/options/'))).toBe(false);
   expect(api.posts).toHaveLength(0);
   api.setRoles(base);
@@ -225,7 +261,7 @@ test('read-only permissions show saved results without execution controls or una
   await expect(page.getByText('You do not have access to batch analysis.', { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('region', { name: 'Batch analysis results', exact: true })).toHaveCount(0);
   await page.goto('/serial-batches/batch');
-  await expect(page.getByRole('region', { name: 'Batch overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Batch overview', exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('button', { name: 'Anomaly detection', exact: true })).toHaveCount(0);
 });
 

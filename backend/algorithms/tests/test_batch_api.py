@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from django.utils import timezone
 from django.test import override_settings
 from rest_framework.test import APIClient, APITransactionTestCase
 import torch
+from pypdf import PdfReader
 
 from algorithms.batch.jobs import interrupt_stale_jobs, process_next_job
 from algorithms.services.model_cache import model_cache
@@ -444,6 +446,129 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(self.client.get(url, {"device_run": self.runs[0].device_run_id}).status_code, 403)
         self.grant("algorithms.view_analysisrun", "algorithms.view_windowresult", "devices.view_testrun", "devices.view_signaltrace")
         self.assertEqual(self.client.get(url, {"device_run": self.runs[0].device_run_id}).status_code, 200)
+
+    def test_pdf_download_uses_saved_results_without_inference_samples_or_persistence(self):
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(critical_threshold=6.5)
+        job = self.create_job()
+        self.execute()
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
+        self.config.inputs.all().delete()
+        DeviceRun.objects.filter(pk=self.runs[0].device_run_id).update(serial_number="Renamed")
+        files = set(Path(self.media_root).rglob("*"))
+        counts = AnalysisRun.objects.count(), WindowResult.objects.count(), BatchAnalysisTask.objects.count()
+        url = reverse("batch-analysis-run-pdf", args=[job.pk])
+        with patch("algorithms.services.inference.load_model") as load, \
+             patch("algorithms.services.signal_data.SignalData.load") as samples, \
+             patch("django.core.files.storage.default_storage.save", side_effect=AssertionError("PDF must not be stored")):
+            for _ in range(2):
+                response = self.client.get(url, {"device_run": self.runs[0].device_run_id},
+                                           HTTP_ACCEPT="application/pdf, application/json")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["Content-Type"], "application/pdf")
+                self.assertIn('attachment; filename="SN-001-anomaly-report.pdf"', response["Content-Disposition"])
+                self.assertIn("no-store", response["Cache-Control"])
+                self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+                reader = PdfReader(BytesIO(b"".join(response.streaming_content)))
+                response.close()
+                text = "\n".join(page.extract_text() for page in reader.pages)
+                for expected in ("SN-001", "Current test", "Other test", "current_a", "Start / Current",
+                                 "2 / 3", "12.5", "6.5", "Warning", "Critical", "0.001", "0.004", "No model"):
+                    self.assertIn(expected, text)
+                for unwanted in ("SN-002", "Renamed", str(job.pk), str(self.config.pk), "weights", "Tehran"):
+                    self.assertNotIn(unwanted, text)
+            load.assert_not_called()
+            samples.assert_not_called()
+        self.assertEqual(files, set(Path(self.media_root).rglob("*")))
+        self.assertEqual(counts, (AnalysisRun.objects.count(), WindowResult.objects.count(), BatchAnalysisTask.objects.count()))
+
+    def test_pdf_requires_report_permissions_validates_serial_and_allows_readonly_download(self):
+        job = self.create_job(self.test.pk)
+        self.execute()
+        url = reverse("batch-analysis-run-pdf", args=[job.pk])
+        query = {"device_run": self.runs[0].device_run_id}
+        self.assertEqual(self.client.get(url).status_code, 400)
+        self.assertEqual(self.client.get(url, {"device_run": "bad"}).status_code, 400)
+        foreign_batch = MeasurementBatch.objects.create(recorded_by=self.admin)
+        foreign_serial = DeviceRun.objects.create(batch=foreign_batch, device_type=self.device, serial_number="Foreign")
+        self.assertEqual(self.client.get(url, {"device_run": foreign_serial.pk}).status_code, 404)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(url, query).status_code, 403)
+        self.grant("devices.view_measurementbatch", "algorithms.view_batchanalysisrun", "algorithms.view_batchanalysistask")
+        self.assertEqual(self.client.get(url, query).status_code, 403)
+        self.grant("algorithms.view_analysisrun", "algorithms.view_windowresult", "devices.view_testrun", "devices.view_signaltrace")
+        response = self.client.get(url, query)
+        self.assertEqual(response.status_code, 200)
+        response.close()
+
+    def test_pdf_embeds_only_this_serials_anomalous_saved_images_and_handles_missing_files(self):
+        job = self.image_job()
+        self.execute()
+        url = reverse("batch-analysis-run-pdf", args=[job.pk])
+        query = {"device_run": self.runs[0].device_run_id}
+        files = set(Path(self.media_root).rglob("*"))
+        response = self.client.get(url, query)
+        reader = PdfReader(BytesIO(b"".join(response.streaming_content)))
+        response.close()
+        self.assertEqual(sum(len(page.images) for page in reader.pages), 1)
+        self.assertEqual(len(reader.pages), 2)
+        self.assertEqual(files, set(Path(self.media_root).rglob("*")))
+        analysis = AnalysisRun.objects.get(test_run=self.runs[0])
+        analysis.image.storage.delete(analysis.image.name)
+        response = self.client.get(url, query)
+        self.assertEqual(response.status_code, 200)
+        reader = PdfReader(BytesIO(b"".join(response.streaming_content)))
+        response.close()
+        text = "\n".join(page.extract_text() for page in reader.pages)
+        self.assertIn("Saved charts unavailable", text)
+        self.assertIn("12.5", text)
+
+    def test_pdf_marks_incomplete_analysis_and_does_not_mislabel_failed_or_normal_sections(self):
+        job = self.create_job(self.test.pk)
+        url = reverse("batch-analysis-run-pdf", args=[job.pk])
+        query = {"device_run": self.runs[0].device_run_id}
+        response = self.client.get(url, query)
+        reader = PdfReader(BytesIO(b"".join(response.streaming_content)))
+        response.close()
+        text = "\n".join(page.extract_text() for page in reader.pages)
+        self.assertIn("Partial report", text)
+        self.assertIn("Not evaluated", text)
+        self.assertIn("Pending", text)
+        SignalTrace.objects.filter(test_run=self.runs[0]).update(samples=[])
+        self.execute()
+        response = self.client.get(url, query)
+        reader = PdfReader(BytesIO(b"".join(response.streaming_content)))
+        response.close()
+        text = "\n".join(page.extract_text() for page in reader.pages)
+        self.assertIn("Failed", text)
+        self.assertNotIn("Normal", text)
+        WindowResult.objects.filter(analysis_run__test_run=self.runs[1]).update(status="normal")
+        response = self.client.get(url, {"device_run": self.runs[1].device_run_id})
+        reader = PdfReader(BytesIO(b"".join(response.streaming_content)))
+        response.close()
+        self.assertIn("Normal", "\n".join(page.extract_text() for page in reader.pages))
+        self.assertEqual(sum(len(page.images) for page in reader.pages), 0)
+
+    def test_pdf_paginates_all_anomaly_intervals_and_escapes_long_names(self):
+        name = "Current & voltage <verification> with a long descriptive test name"
+        TestDefinition.objects.filter(pk=self.test.pk).update(name=name)
+        TestSection.objects.filter(pk=self.config.section_id).update(end_sample=400)
+        SignalTrace.objects.filter(signal_definition=self.signal).update(samples=[1.0] * 400)
+        job = self.create_job(self.test.pk)
+        self.execute()
+        analysis = AnalysisRun.objects.get(test_run=self.runs[0])
+        analysis.windows.all().delete()
+        WindowResult.objects.bulk_create([
+            WindowResult(analysis_run=analysis, start_sample=index * 2, end_sample=index * 2 + 1,
+                         score=3, status="anomaly") for index in range(200)
+        ])
+        response = self.client.get(reverse("batch-analysis-run-pdf", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
+        reader = PdfReader(BytesIO(b"".join(response.streaming_content)))
+        response.close()
+        self.assertGreater(len(reader.pages), 1)
+        text = "\n".join(page.extract_text() for page in reader.pages)
+        self.assertIn(name, text)
+        self.assertIn("0.399", text)
+        self.assertEqual(text.count("Critical"), 200)
 
     def test_report_missing_measurements_and_failed_execution_are_not_reported_as_normal(self):
         SignalTrace.objects.filter(test_run=self.runs[1]).update(samples=[])

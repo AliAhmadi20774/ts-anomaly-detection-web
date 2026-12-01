@@ -26,7 +26,7 @@ class BatchAnalysisPermissions(ModelPermissions):
             ))
         if view.action in ("items", "serials"):
             return request.user.has_perm("algorithms.view_batchanalysistask")
-        if view.action in ("report", "image"):
+        if view.action in ("report", "image", "pdf"):
             return request.user.has_perms((
                 "algorithms.view_batchanalysistask", "algorithms.view_analysisrun", "algorithms.view_windowresult",
                 "devices.view_testrun", "devices.view_signaltrace",

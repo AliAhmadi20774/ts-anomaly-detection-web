@@ -100,7 +100,7 @@ def _append_range(ranges, start, end):
         ranges.append([start, end])
 
 
-def _section_report(task):
+def section_report(task):
     analysis = getattr(task, "analysis", None)
     result = {
         "id": str(task.pk), "analysis_id": str(analysis.pk) if analysis else None,
@@ -161,7 +161,7 @@ def serial_report(job, device_run_id):
             "test_run": str(task.test_run_id) if task.test_run_id else None,
             "test_name": task.test_name, "sample_rate_hz": None, "signals": {}, "sections": [],
         })
-        group["sections"].append(_section_report(task))
+        group["sections"].append(section_report(task))
         analysis = getattr(task, "analysis", None)
         if analysis is not None:
             group["sample_rate_hz"] = analysis.source_sample_rate_hz

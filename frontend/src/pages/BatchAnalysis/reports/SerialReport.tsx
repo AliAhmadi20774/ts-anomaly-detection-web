@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { hasPermission } from '@/services/auth';
 import { batchAnalyses, type SerialReport as Report } from '@/services/batchAnalyses';
 import ReportChart from './ReportChart';
+import SerialPdfButton from './SerialPdfButton';
 import useTestData from '@/hooks/useTestData';
 import TestSelector from '@/components/SignalChart/TestSelector';
 import '../index.css';
@@ -51,6 +52,9 @@ export default function SerialReportPage() {
     <header className="serial-analysis-report-header">
       <Button icon={<ArrowLeftOutlined />} aria-label="Back to dashboard" onClick={() => history.push(`/serial-batches/${batchId}/analysis`)} />
       <div><h1>Batch Anomaly Report</h1>{report && <p>Serial Number: {report.serial_number} | Device: {report.device_type_name}</p>}</div>
+      {canView && report && jobId && deviceId && <div className="serial-analysis-report-export">
+        <SerialPdfButton jobId={jobId} deviceId={deviceId} serialNumber={report.serial_number} />
+      </div>}
     </header>
     <div className="serial-analysis-report-content">
       {!canView ? <Alert type="error" showIcon title="You do not have access to this report." />

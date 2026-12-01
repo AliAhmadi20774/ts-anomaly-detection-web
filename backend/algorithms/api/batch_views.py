@@ -148,6 +148,22 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
         return Response(result)
 
     @action(detail=True, methods=["get"])
+    def pdf(self, request, pk=None):
+        """Generate one serial's download on demand, without persisting a report."""
+        from algorithms.batch.pdf import build_serial_pdf
+
+        job = self.get_object()
+        device_run_id = serializers.UUIDField().run_validation(request.query_params.get("device_run"))
+        result = build_serial_pdf(job, device_run_id)
+        if result is None:
+            raise NotFound("This serial does not belong to the selected batch analysis.")
+        serial, content = result
+        filename = get_valid_filename(f"{serial}-anomaly-report")[:180] + ".pdf"
+        response = FileResponse(content, content_type="application/pdf", as_attachment=True, filename=filename)
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @action(detail=True, methods=["get"])
     def image(self, request, pk=None):
         """Serve only a saved image belonging to this job, with report permissions."""
         job = self.get_object()

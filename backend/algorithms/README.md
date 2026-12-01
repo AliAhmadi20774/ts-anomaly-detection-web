@@ -423,6 +423,7 @@ paginated results and window details. Leaving the page does not cancel execution
 | `GET /api/batch-analysis-runs/{id}/items/` | Paginated rows; optional serial `search` and `decision=anomaly`, `normal` or `unassessed`. |
 | `GET /api/batch-analysis-runs/{id}/serials/` | Paginated serial decisions and whole-job summary; supports `search` and `decision`. |
 | `GET /api/batch-analysis-runs/{id}/report/?device_run=<uuid>` | One serial's tests, signal plots and saved section scores; the serial must belong to this job. |
+| `GET /api/batch-analysis-runs/{id}/pdf/?device_run=<uuid>` | Download one serial's PDF on demand. Requires report permissions; returns a private, non-cacheable attachment generated entirely in memory. |
 
 Reports read stored results without loading weights or running inference. Signal
 names/bindings, section bounds, sample rates and thresholds use saved settings;
@@ -776,7 +777,19 @@ Enable **Generate images** before running a batch (off by default). The API acce
 gets a legacy-style PNG: input and mean reconstruction share one plot, with
 window boundaries, score labels and yellow/red bands from the two thresholds.
 Only bound model-input signals are plotted; there is no separate MSE panel.
-Normal and anomalous sections are included. PDF export is not part of this feature.
+Normal and anomalous sections are generated; the dashboard lists anomalous images only.
+
+### On-demand serial PDF
+
+Use **PDF** beside a serial in the batch report or in its chart page. The download
+contains all tests in the selected analysis for that serial, saved section scores,
+thresholds and anomaly intervals. Available saved PNGs for anomalous sections are
+included. Missing or unrequested images do not block the numerical report.
+
+PDFs are built in memory for each request. No PDF file, database record, background
+export or server cache is created. Export never reloads weights, reads raw signal
+samples or runs inference. Historical decisions use the execution snapshots;
+unfinished analyses are explicitly marked as partial.
 
 Images reuse predictions from the original inference; neither data nor models
 are loaded again. Overlapping reconstruction windows keep the first stride of
