@@ -801,7 +801,12 @@ plot memory. Scoring always uses every complete window, independently of plottin
 
 Like the legacy dashboard, the **Images** column links only sections with saved
 anomalous windows. Normal-section files remain stored but are not listed.
-View and download PNGs from that column. Files live under
+Image links open the original PNG in a new tab. Unopened links are red; opened
+links are gray with a checkmark. Opening history is kept in browser storage per
+user and analysis job, survives reloads, and is not a shared review/audit record.
+Primary clicks, keyboard activation and middle clicks mark a link as opened.
+
+Files live under
 `MEDIA_ROOT/analysis-images/`, separate from device weight directories, and survive
 container replacement through the existing private-storage mount. Back up this
 folder with the database. The authenticated, job-scoped `/image/?analysis=<uuid>`

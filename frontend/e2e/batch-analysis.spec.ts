@@ -13,7 +13,7 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
   const job = () => ({ id: 'job-one', batch: 'batch', test: null, test_name: '', status: complete ? 'completed' : 'running',
     generate_images: Boolean(options.images), created_at: '2026-11-22T07:00:00Z', total_count: 45, completed_count: complete ? 45 : 10, failed_count: 0, skipped_count: 2 });
   const paged = (results: unknown[], count = results.length) => ({ count, next: null, previous: null, results });
-  await page.route('**/backend/api/**', async (route) => {
+  await page.context().route('**/backend/api/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;
@@ -64,7 +64,8 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
       const rows = [
         { id: 'serial-0', serial_number: 'SN-001', decision: 'anomaly', has_unassessed: true,
           images_requested: Boolean(options.images), image_failures: 0,
-          images: options.images ? [{ analysis_id: 'image-one', test_name: 'Current test', section_name: 'Start', config_name: 'Current' }] : [] },
+          images: options.images ? [{ analysis_id: 'image-one', test_name: 'Current test', section_name: 'Start', config_name: 'Current' },
+            { analysis_id: 'image-two', test_name: 'Current test', section_name: 'End', config_name: 'Current' }] : [] },
         { id: 'serial-1', serial_number: 'SN-002', decision: 'unassessed', has_unassessed: true,
           images_requested: Boolean(options.images), image_failures: options.images ? 1 : 0, images: [] },
       ].filter((serial) => (!url.searchParams.get('search') || serial.serial_number.includes(url.searchParams.get('search')!))
@@ -107,7 +108,7 @@ test('serial details have measurement actions without standalone anomaly analysi
   expect(api.posts).toHaveLength(0);
 });
 
-test('optionally generates PNG images and previews saved images without running another analysis', async ({ page }) => {
+test('opens anomaly images in new tabs and remembers each opened image after reload', async ({ page }) => {
   const api = await mockBatchApi(page, { images: true });
   await page.goto('/serial-batches/batch/analysis');
   const checkbox = page.getByRole('checkbox', { name: 'Generate images' });
@@ -120,15 +121,66 @@ test('optionally generates PNG images and previews saved images without running 
   expect(api.posts).toEqual([{ batch: 'batch', test: null, generate_images: true }]);
   api.finish();
   api.release();
-  await page.getByRole('button', { name: 'Images (1)', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Current test · Start · Current' }).click();
-  await expect(page.locator('.ant-image-preview-img')).toBeVisible();
-  await expect(page.locator('.ant-image-preview-img')).toHaveAttribute('src', /image\/\?analysis=image-one$/);
-  await expect(page.getByRole('link', { name: 'Download PNG' })).toHaveAttribute('href', /image\/\?analysis=image-one&download=1$/);
+  const first = page.getByRole('link', { name: 'Current test / Start / Current', exact: true });
+  const second = page.getByRole('link', { name: 'Current test / End / Current', exact: true });
+  await expect(first).toHaveAttribute('title', /Not opened$/);
+  await expect(first).toHaveAttribute('target', '_blank');
+  await expect(first).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(first).toHaveCSS('color', 'rgb(207, 19, 34)');
+  const opening = page.waitForEvent('popup');
+  await first.click();
+  const image = await opening;
+  await image.waitForLoadState();
+  expect(image.url()).toMatch(/image\/\?analysis=image-one$/);
+  expect(await image.evaluate(() => window.opener)).toBeNull();
+  await expect(image.locator('img')).toBeVisible();
+  await image.close();
+  await page.mouse.move(0, 0);
+  await expect(first).toHaveAttribute('title', / - Opened$/);
+  await expect(first).toHaveCSS('color', 'rgb(102, 112, 133)');
+  await expect(first.locator('.anticon-check')).toBeVisible();
+  await expect(second).toHaveAttribute('title', /Not opened$/);
+  await expect(page.locator('.ant-image-preview')).toHaveCount(0);
   await expect.poll(() => api.requests.some((url) => url.includes('/image/?analysis=image-one'))).toBe(true);
   expect(api.posts).toHaveLength(1);
-  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(first).toHaveAttribute('title', / - Opened$/, { timeout: 30_000 });
+  await expect(second).toHaveAttribute('title', /Not opened$/);
+  const middleOpening = page.context().waitForEvent('page');
+  await second.click({ button: 'middle' });
+  const secondImage = await middleOpening;
+  await secondImage.waitForLoadState();
+  expect(secondImage.url()).toMatch(/image\/\?analysis=image-two$/);
+  await secondImage.close();
+  await expect(second).toHaveAttribute('title', / - Opened$/);
+  await page.reload();
+  await expect(first).toHaveAttribute('title', / - Opened$/, { timeout: 30_000 });
+  await expect(second).toHaveAttribute('title', / - Opened$/);
+  expect(api.posts).toHaveLength(1);
   await expect(page.getByText('Image generation failed (1)', { exact: true })).toBeVisible();
+});
+
+test('image links still open by keyboard when browser history storage is unavailable', async ({ page }) => {
+  const api = await mockBatchApi(page, { saved: true, images: true });
+  await page.addInitScript(() => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith('anomaly-images-opened:')) throw new DOMException('Storage disabled', 'SecurityError');
+      return original.call(this, key, value);
+    };
+  });
+  await page.goto('/serial-batches/batch/analysis');
+  const link = page.getByRole('link', { name: 'Current test / Start / Current', exact: true });
+  await expect(link).toBeVisible({ timeout: 30_000 });
+  await link.focus();
+  const opening = page.waitForEvent('popup');
+  await page.keyboard.press('Enter');
+  const image = await opening;
+  await image.waitForLoadState();
+  expect(image.url()).toMatch(/image\/\?analysis=image-one$/);
+  await image.close();
+  await expect(link).toHaveAttribute('title', / - Opened$/);
+  expect(api.posts).toHaveLength(0);
 });
 
 test('downloads a PDF only for the chosen serial on demand from the dashboard and chart page', async ({ page }) => {

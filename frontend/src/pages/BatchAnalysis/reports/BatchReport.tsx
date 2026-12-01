@@ -1,7 +1,8 @@
-import { Link } from '@umijs/max';
-import { DownloadOutlined } from '@ant-design/icons';
-import { Alert, Button, Dropdown, Image, Input, Select, Space, Table, Tag } from 'antd';
+import { Link, useModel } from '@umijs/max';
+import { CheckOutlined } from '@ant-design/icons';
+import { Alert, Button, Input, Select, Space, Table, Tag } from 'antd';
 import { useEffect, useState } from 'react';
+import useOpenedImages from '@/hooks/useOpenedImages';
 import { batchAnalyses, type ReportSerial, type ReportSerials } from '@/services/batchAnalyses';
 import SerialPdfButton from './SerialPdfButton';
 
@@ -17,7 +18,8 @@ export default function BatchReport({ id, batchId, revision, canViewReport }: {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [retry, setRetry] = useState(0);
-  const [preview, setPreview] = useState<string>();
+  const { initialState } = useModel('@@initialState');
+  const { opened, markOpened } = useOpenedImages(initialState?.currentUser?.id, id);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -65,20 +67,24 @@ export default function BatchReport({ id, batchId, revision, canViewReport }: {
             <SerialPdfButton jobId={id} deviceId={serial.id} serialNumber={serial.serial_number} />
           </Space> : <Tag>No report access</Tag> },
         { title: 'Images', render: (_, serial) => <Space direction="vertical" size={0}>
-          {(serial.images?.length ?? 0) > 0 ? canViewReport ? <Dropdown trigger={['click']} menu={{
-            items: serial.images.map((image) => ({ key: image.analysis_id,
-              label: `${image.test_name} · ${image.section_name} · ${image.config_name}` })),
-            onClick: ({ key }) => setPreview(key),
-          }}><Button type="link" size="small">Images ({serial.images.length})</Button></Dropdown>
+          {(serial.images?.length ?? 0) > 0 ? canViewReport ? <Space direction="vertical" size={4}>
+            {serial.images.map((image) => {
+              const label = `${image.test_name} / ${image.section_name} / ${image.config_name}`;
+              const viewed = opened.has(image.analysis_id);
+              return <a key={image.analysis_id} href={batchAnalyses.imageUrl(id, image.analysis_id)}
+                target="_blank" rel="noopener noreferrer"
+                className={`batch-report-image-link${viewed ? ' is-opened' : ''}`}
+                title={`${label} - ${viewed ? 'Opened' : 'Not opened'}`}
+                onClick={() => markOpened(image.analysis_id)}
+                onAuxClick={(event) => { if (event.button === 1) markOpened(image.analysis_id); }}>
+                {label}{viewed && <CheckOutlined aria-hidden="true" />}
+              </a>;
+            })}
+          </Space>
             : <Tag>No image access</Tag>
             : <span className="batch-report-muted">{serial.images_requested ? 'No images' : 'Not requested'}</span>}
           {serial.image_failures > 0 && <Tag color="warning">Image generation failed ({serial.image_failures})</Tag>}
         </Space> },
       ]} />
-    {preview && <Image alt="Analysis image" style={{ display: 'none' }} preview={{ open: true, src: batchAnalyses.imageUrl(id, preview),
-      onOpenChange: (open) => { if (!open) setPreview(undefined); },
-      actionsRender: (actions) => <Space>{actions}<Button aria-label="Download PNG" type="text" shape="circle"
-        icon={<DownloadOutlined />} href={batchAnalyses.imageUrl(id, preview, true)} style={{ color: '#fff' }} /></Space>,
-    }} />}
   </section>;
 }

@@ -98,8 +98,8 @@ export const batchAnalyses = {
     apiRequest<ReportSerials>(`/batch-analysis-runs/${id}/serials/`, { params: { page, page_size: 20, search, decision, test, sort }, signal }),
   report: (id: string, device_run: string, signal?: AbortSignal) =>
     apiRequest<SerialReport>(`/batch-analysis-runs/${id}/report/`, { params: { device_run }, signal }),
-  imageUrl: (id: string, analysis: string, download = false) =>
-    `/backend/api/batch-analysis-runs/${encodeURIComponent(id)}/image/?analysis=${encodeURIComponent(analysis)}${download ? '&download=1' : ''}`,
+  imageUrl: (id: string, analysis: string) =>
+    `/backend/api/batch-analysis-runs/${encodeURIComponent(id)}/image/?analysis=${encodeURIComponent(analysis)}`,
   pdf: (id: string, device_run: string, signal?: AbortSignal) =>
     apiRequest<Blob>(`/batch-analysis-runs/${id}/pdf/`, { params: { device_run }, responseType: 'blob', signal }),
   start: (batch: string, test: string | null, generateImages = false) =>

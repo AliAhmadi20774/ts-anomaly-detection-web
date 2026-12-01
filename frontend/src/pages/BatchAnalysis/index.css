@@ -36,6 +36,20 @@
 .batch-report-controls > .ant-input-affix-wrapper { min-width: 240px; flex: 1; }
 .batch-report-controls > .ant-select { min-width: 155px; }
 .batch-report-muted { color: #667085; font-size: 12px; }
+.batch-report-image-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid #ffccc7;
+  border-radius: 6px;
+  background: #fff2f0;
+  color: #cf1322;
+  font-size: 12px;
+}
+.batch-report-image-link:hover { color: #a8071a; border-color: #ff7875; }
+.batch-report-image-link.is-opened { color: #667085; background: #f2f4f7; border-color: #d0d5dd; }
+.batch-report-image-link.is-opened:hover { color: #344054; border-color: #98a2b3; }
 .serial-analysis-report-content { min-width: 0; background: #fff; border: 1px solid #e6ebf2; border-radius: 12px; overflow: hidden; }
 .serial-analysis-report-export { margin-left: auto; flex-shrink: 0; }
 .serial-analysis-report-header > div:not(.serial-analysis-report-export) { min-width: 0; }
