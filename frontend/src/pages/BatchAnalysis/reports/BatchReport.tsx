@@ -1,10 +1,10 @@
 import { Link, useModel } from '@umijs/max';
-import { CheckOutlined } from '@ant-design/icons';
 import { Alert, Button, Input, Select, Space, Table, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import useOpenedImages from '@/hooks/useOpenedImages';
 import { batchAnalyses, type ReportSerial, type ReportSerials } from '@/services/batchAnalyses';
 import SerialPdfButton from './SerialPdfButton';
+import ImageLinks from './ImageLinks';
 
 export default function BatchReport({ id, batchId, revision, canViewReport }: {
   id: string; batchId: string; revision: string; canViewReport: boolean;
@@ -67,20 +67,8 @@ export default function BatchReport({ id, batchId, revision, canViewReport }: {
             <SerialPdfButton jobId={id} deviceId={serial.id} serialNumber={serial.serial_number} />
           </Space> : <Tag>No report access</Tag> },
         { title: 'Images', render: (_, serial) => <Space direction="vertical" size={0}>
-          {(serial.images?.length ?? 0) > 0 ? canViewReport ? <Space direction="vertical" size={4}>
-            {serial.images.map((image) => {
-              const label = `${image.test_name} / ${image.section_name} / ${image.config_name}`;
-              const viewed = opened.has(image.analysis_id);
-              return <a key={image.analysis_id} href={batchAnalyses.imageUrl(id, image.analysis_id)}
-                target="_blank" rel="noopener noreferrer"
-                className={`batch-report-image-link${viewed ? ' is-opened' : ''}`}
-                title={`${label} - ${viewed ? 'Opened' : 'Not opened'}`}
-                onClick={() => markOpened(image.analysis_id)}
-                onAuxClick={(event) => { if (event.button === 1) markOpened(image.analysis_id); }}>
-                {label}{viewed && <CheckOutlined aria-hidden="true" />}
-              </a>;
-            })}
-          </Space>
+          {(serial.images?.length ?? 0) > 0 ? canViewReport ? <ImageLinks jobId={id} images={serial.images}
+            opened={opened} markOpened={markOpened} />
             : <Tag>No image access</Tag>
             : <span className="batch-report-muted">{serial.images_requested ? 'No images' : 'Not requested'}</span>}
           {serial.image_failures > 0 && <Tag color="warning">Image generation failed ({serial.image_failures})</Tag>}

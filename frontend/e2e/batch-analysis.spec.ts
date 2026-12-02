@@ -2,7 +2,7 @@ import { expect, type Page, test } from '@playwright/test';
 
 test.use({ actionTimeout: 15_000 });
 
-async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: boolean; permissions?: string[]; images?: boolean } = {}) {
+async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: boolean; permissions?: string[]; images?: boolean; imageCount?: number } = {}) {
   const requests: string[] = [];
   const posts: unknown[] = [];
   let roles = options.permissions;
@@ -64,7 +64,9 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
       const rows = [
         { id: 'serial-0', serial_number: 'SN-001', decision: 'anomaly', has_unassessed: true,
           images_requested: Boolean(options.images), image_failures: 0,
-          images: options.images ? [{ analysis_id: 'image-one', test_name: 'Current test', section_name: 'Start', config_name: 'Current' },
+          images: options.imageCount ? Array.from({ length: options.imageCount }, (_, index) => ({
+            analysis_id: `image-${index}`, test_name: 'Current test', section_name: `Section ${index + 1}`, config_name: 'Current',
+          })) : options.images ? [{ analysis_id: 'image-one', test_name: 'Current test', section_name: 'Start', config_name: 'Current' },
             { analysis_id: 'image-two', test_name: 'Current test', section_name: 'End', config_name: 'Current' }] : [] },
         { id: 'serial-1', serial_number: 'SN-002', decision: 'unassessed', has_unassessed: true,
           images_requested: Boolean(options.images), image_failures: options.images ? 1 : 0, images: [] },
@@ -180,6 +182,37 @@ test('image links still open by keyboard when browser history storage is unavail
   expect(image.url()).toMatch(/image\/\?analysis=image-one$/);
   await image.close();
   await expect(link).toHaveAttribute('title', / - Opened$/);
+  expect(api.posts).toHaveLength(0);
+});
+
+test('keeps a hundred anomaly images compact while every image remains accessible', async ({ page }) => {
+  const api = await mockBatchApi(page, { saved: true, images: true, imageCount: 100 });
+  await page.goto('/serial-batches/batch/analysis');
+  const row = page.getByRole('row').filter({ hasText: 'SN-001' });
+  await expect(row.locator('.batch-report-image-link')).toHaveCount(3, { timeout: 30_000 });
+  await expect(row.getByRole('link', { name: 'Current test / Section 1 / Current', exact: true })).toHaveText('Current test / Section 1');
+  expect((await row.boundingBox())!.height).toBeLessThan(150);
+  await row.getByRole('button', { name: 'Show 97 more images', exact: true }).click();
+  const more = row.getByRole('region', { name: 'More anomaly images', exact: true });
+  await expect(more).toBeVisible();
+  expect((await more.boundingBox())!.height).toBeLessThanOrEqual(160);
+  await expect(more.locator('a')).toHaveCount(97);
+  expect(api.requests.some(url => url.includes('/image/'))).toBe(false);
+  const last = more.getByRole('link', { name: 'Current test / Section 100 / Current', exact: true });
+  const opening = page.waitForEvent('popup');
+  await last.click();
+  const image = await opening;
+  await image.waitForLoadState();
+  expect(image.url()).toMatch(/image\/\?analysis=image-99$/);
+  await image.close();
+  await expect(last).toHaveAttribute('title', / - Opened$/);
+  await row.getByRole('button', { name: 'Show fewer images', exact: true }).click();
+  await expect(more).toHaveCount(0);
+  await expect(row.locator('.batch-report-image-link')).toHaveCount(3);
+  await row.getByRole('button', { name: 'Show 97 more images', exact: true }).click();
+  await expect(last).toHaveAttribute('title', / - Opened$/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(api.posts).toHaveLength(0);
 });
 

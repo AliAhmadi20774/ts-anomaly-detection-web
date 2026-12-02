@@ -37,19 +37,22 @@
 .batch-report-controls > .ant-select { min-width: 155px; }
 .batch-report-muted { color: #667085; font-size: 12px; }
 .batch-report-image-link {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
-  border: 1px solid #ffccc7;
-  border-radius: 6px;
-  background: #fff2f0;
+  padding: 2px 0;
   color: #cf1322;
   font-size: 12px;
 }
-.batch-report-image-link:hover { color: #a8071a; border-color: #ff7875; }
-.batch-report-image-link.is-opened { color: #667085; background: #f2f4f7; border-color: #d0d5dd; }
-.batch-report-image-link.is-opened:hover { color: #344054; border-color: #98a2b3; }
+.batch-report-image-link span { overflow-wrap: anywhere; }
+.batch-report-image-link .anticon { flex-shrink: 0; font-size: 10px; }
+.batch-report-image-link:hover { color: #a8071a; text-decoration: underline; }
+.batch-report-image-link.is-opened { color: #667085; }
+.batch-report-image-link.is-opened:hover { color: #344054; }
+.batch-report-images { width: 220px; max-width: 100%; }
+.batch-report-images-toggle { padding: 2px 0; border: 0; background: none; color: #667085; font: inherit; font-size: 12px; cursor: pointer; }
+.batch-report-images-toggle:hover { color: #344054; text-decoration: underline; }
+.batch-report-images-more { max-height: 160px; overflow-y: auto; overscroll-behavior: contain; margin-top: 4px; }
 .serial-analysis-report-content { min-width: 0; background: #fff; border: 1px solid #e6ebf2; border-radius: 12px; overflow: hidden; }
 .serial-analysis-report-export { margin-left: auto; flex-shrink: 0; }
 .serial-analysis-report-header > div:not(.serial-analysis-report-export) { min-width: 0; }

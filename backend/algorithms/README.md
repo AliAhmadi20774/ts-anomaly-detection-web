@@ -805,6 +805,11 @@ Image links open the original PNG in a new tab. Unopened links are red; opened
 links are gray with a checkmark. Opening history is kept in browser storage per
 user and analysis job, survives reloads, and is not a shared review/audit record.
 Primary clicks, keyboard activation and middle clicks mark a link as opened.
+Links show the test and section; the configuration appears on hover or when needed
+to distinguish multiple models in the same section. Three links are initially
+visible. A compact additional-count toggle reveals the rest in a scrollable list;
+PNG files are fetched only when opened. Window counts do not multiply images:
+each successful section/model analysis has at most one saved PNG.
 
 Files live under
 `MEDIA_ROOT/analysis-images/`, separate from device weight directories, and survive
