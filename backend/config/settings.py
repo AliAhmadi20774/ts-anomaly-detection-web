@@ -107,4 +107,4 @@ STATIC_URL = "/static/"
 MEDIA_ROOT = os.environ.get("DJANGO_MEDIA_ROOT", str(Path(__file__).resolve().parent.parent / "models"))
 
 # One coordinator per web process; this bounds parallel analyses inside a batch.
-ANALYSIS_BATCH_WORKERS = int(os.environ.get("ANALYSIS_BATCH_WORKERS", "4"))
+ANALYSIS_BATCH_WORKERS = int(os.environ.get("ANALYSIS_BATCH_WORKERS", "1"))

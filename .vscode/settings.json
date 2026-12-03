@@ -8,5 +8,6 @@
     ],
     "python.analysis.exclude": [
         "**/legacy/**"
-    ]
+    ],
+    "python.terminal.useEnvFile": true
 }
