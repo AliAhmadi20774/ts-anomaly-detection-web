@@ -48,6 +48,43 @@ test('wheel zoom is gradual, reversible and restores both axes after box zoom', 
   await expect(visibleTime).toHaveText('Time: 0–1 s');
   (await position()).forEach((value, i) => expect(value).toBeCloseTo(original[i], 3));
 
+  // A regular right click should leave wheel zoom available.
+  await page.mouse.click(x(0.5), y(0.5), { button: 'right' });
+  await page.mouse.wheel(0, -100);
+  await expect(visibleTime).not.toHaveText('Time: 0–1 s');
+  await page.mouse.wheel(0, 100);
+  await expect(visibleTime).toHaveText('Time: 0–1 s');
+
+  // Simulate an interrupted gesture whose release never reaches the chart.
+  await page.evaluate(() => {
+    const hideRelease = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener('pointerup', hideRelease, { capture: true, once: true });
+    window.addEventListener('lostpointercapture', hideRelease, { capture: true, once: true });
+  });
+  await page.mouse.click(x(0.5), y(0.5), { button: 'right' });
+  const viewport = dialog.locator('.signal-chart-viewport');
+  await expect(viewport).toHaveClass(/is-panning/);
+  await page.mouse.wheel(0, -100);
+  await expect(visibleTime).not.toHaveText('Time: 0–1 s');
+  await expect(viewport).not.toHaveClass(/is-panning/);
+  await page.mouse.wheel(0, 100);
+  await expect(visibleTime).toHaveText('Time: 0–1 s');
+
+  // Zoom in and out during a right drag, then keep panning at the new scale.
+  await page.mouse.move(x(0.5), y(0.5));
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.wheel(0, -100);
+  await expect.poll(async () => (await range())[1] - (await range())[0]).toBeCloseTo(Math.exp(-0.15), 6);
+  await expect(viewport).toHaveClass(/is-panning/);
+  const zoomedStart = (await range())[0];
+  await page.mouse.move(x(0.54), y(0.54));
+  await expect.poll(async () => (await range())[0]).toBeLessThan(zoomedStart);
+  expect((await range())[1] - (await range())[0]).toBeCloseTo(Math.exp(-0.15), 6);
+  await page.mouse.wheel(0, 100);
+  await expect(visibleTime).toHaveText('Time: 0–1 s');
+  await expect(viewport).toHaveClass(/is-panning/);
+  await page.mouse.up({ button: 'right' });
+
   // A large wheel event is bounded instead of jumping straight to a tiny range.
   await page.mouse.wheel(0, -10000);
   await expect.poll(async () => (await range())[1] - (await range())[0]).toBeLessThan(0.9);

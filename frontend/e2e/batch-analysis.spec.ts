@@ -485,6 +485,9 @@ test('shows saved report fields with the shared chart and existing mouse control
   await page.mouse.move(box.x + box.width * 0.55, box.y + 190, { steps: 5 });
   await page.mouse.up({ button: 'right' });
   await expect(visibleTime).not.toHaveText(boxedRange);
+  const pannedRange = await visibleTime.innerText();
+  await page.mouse.wheel(0, -100);
+  await expect(visibleTime).not.toHaveText(pannedRange);
   await page.mouse.dblclick(box.x + box.width * 0.5, box.y + 190);
   await expect(visibleTime).toHaveText(fullRange);
   await page.mouse.wheel(0, -100);

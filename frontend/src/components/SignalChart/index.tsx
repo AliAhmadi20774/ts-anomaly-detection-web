@@ -28,10 +28,14 @@ const colors = ['#1677ff', '#d97706', '#0f9d83', '#a855f7', '#e54865', '#0891b2'
 const number = (value: number) => Number(value.toPrecision(8)).toString();
 type Zoom = { id?: string; start?: number; end?: number };
 type Selection = { x: number; y: number; endX: number; endY: number };
-type Drag = Selection & ({ kind: 'select' | 'pan'; time: [number, number]; value: [number, number] }
+type Drag = Selection & (({ kind: 'select' } | { kind: 'pan'; pointerId: number }) & { time: [number, number]; value: [number, number] }
   | { kind: 'measurement'; endpoint: Endpoint } | { kind: 'drawing' });
 type SamplePoint = { signalId: string; sample: number };
 const defaultGrid = { left: 84, right: 24, top: 60, bottom: 56 };
+const zoomWindow = (zooms: Zoom[], id: string): [number, number] => {
+  const zoom = zooms.find((item) => item.id === id);
+  return [zoom?.start ?? 0, zoom?.end ?? 100];
+};
 const shiftedWindow = ([start, end]: [number, number], delta: number) => {
   const next = Math.max(0, Math.min(100 - (end - start), start + delta));
   return { start: next, end: next + end - start };
@@ -138,11 +142,7 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
     setTimeWindow([0, 100]);
     horizontalPan.stop();
     let seriesIds: (string | undefined)[] = [];
-    const currentTime = (): [number, number] => {
-      const zooms = instance.getOption().dataZoom as Zoom[];
-      const zoom = zooms.find((item) => item.id === 'time-inside');
-      return [zoom?.start ?? 0, zoom?.end ?? 100];
-    };
+    const currentTime = () => zoomWindow(instance.getOption().dataZoom as Zoom[], 'time-inside');
     const draw = (resetValueZoom = false) => {
       updateHover();
       const visible = traces.filter((signal) => selectedRef.current.includes(signal.id));
@@ -234,20 +234,28 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
       event.preventDefault();
       event.stopPropagation();
       horizontalPan.stop();
-      if (drag.current) return;
+      const activeDrag = drag.current;
+      if (activeDrag && activeDrag.kind !== 'pan') return;
+      // Wheel events may omit button state. Capture ends even when a release event is missed.
+      if (activeDrag?.kind === 'pan' && !viewport.hasPointerCapture(activeDrag.pointerId)) cancelDrag();
       // Normalize mouse/trackpad units and cap individual wheel bursts. Reciprocal
       // factors make equal scrolls in opposite directions restore the same view.
       const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1);
       const factor = Math.exp(Math.max(-120, Math.min(120, pixels)) * 0.0015);
       const zooms = instance.getOption().dataZoom as Zoom[];
-      const zoom = (id: string, anchor: number, minimum: number) => {
-        const window = zooms.find((item) => item.id === id);
-        return { dataZoomId: id, ...zoomedWindow([window?.start ?? 0, window?.end ?? 100], factor, anchor, minimum) };
-      };
+      const zoom = (id: string, anchor: number, minimum: number) => ({
+        dataZoomId: id, ...zoomedWindow(zoomWindow(zooms, id), factor, anchor, minimum),
+      });
       instance.dispatchAction({ type: 'dataZoom', batch: [
         zoom('time-inside', (x - grid.left) / (instance.getWidth() - grid.left - grid.right), Math.min(100, 100 / Math.max(1, sampleCount - 1))),
         zoom('value-inside', 1 - (y - grid.top) / (instance.getHeight() - grid.top - grid.bottom), 0.0001),
       ] });
+      const pan = drag.current;
+      if (pan?.kind === 'pan') {
+        // Continue dragging from the wheel-adjusted view without jumping back to the old scale.
+        const appliedZooms = instance.getOption().dataZoom as Zoom[];
+        drag.current = { ...pan, x, y, time: zoomWindow(appliedZooms, 'time-inside'), value: zoomWindow(appliedZooms, 'value-inside') };
+      }
     };
     viewport.addEventListener('wheel', onWheel, { capture: true, passive: false });
     const clearHover = () => updateHover();
@@ -285,7 +293,7 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
       chart.current = null;
       redraw.current = () => {};
     };
-  }, [traces, sampleRate, sampleCount, timeMax, validRate, updateHover, grid, horizontalPan.activeRef, horizontalPan.stop, sections]);
+  }, [traces, sampleRate, sampleCount, timeMax, validRate, updateHover, grid, horizontalPan.activeRef, horizontalPan.stop, sections, cancelDrag]);
 
   useEffect(() => {
     selectedRef.current = selected;
@@ -347,12 +355,9 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
       return;
     }
     const zooms = chart.current.getOption().dataZoom as Zoom[];
-    const windowFor = (id: string): [number, number] => {
-      const zoom = zooms.find((item) => item.id === id);
-      return [zoom?.start ?? 0, zoom?.end ?? 100];
-    };
-    drag.current = { x, y, endX: x, endY: y, kind: event.button === 2 ? 'pan' : 'select',
-      time: windowFor('time-inside'), value: windowFor('value-inside') };
+    drag.current = { x, y, endX: x, endY: y,
+      ...(event.button === 2 ? { kind: 'pan', pointerId: event.pointerId } : { kind: 'select' }),
+      time: zoomWindow(zooms, 'time-inside'), value: zoomWindow(zooms, 'value-inside') };
     if (event.button === 0) setSelection(drag.current);
     setPanning(event.button === 2);
     updateHover();
@@ -362,6 +367,7 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
       horizontalPan.move(point(event).x);
       event.preventDefault(); event.stopPropagation(); return;
     }
+    if (drag.current?.kind === 'pan' && (event.buttons & 2) === 0) cancelDrag();
     if (!drag.current || !chart.current) return;
     event.preventDefault();
     event.stopPropagation();
