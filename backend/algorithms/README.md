@@ -413,8 +413,11 @@ separate serial-report route displays test tabs and the original signal with
 section names, boundaries and anomaly intervals. Serial summaries
 cover the complete job, independently of pagination.
 Anomalies take precedence; a serial is normal only when every task has scored
-windows. Otherwise its decision remains undecided. The All sections tab retains
-paginated results and window details. Leaving the page does not cancel execution.
+windows. Otherwise its decision remains undecided. The Report tab opens with
+all serials in one table, ordered by their saved serial number. Users can filter by status
+or sort by the number of distinct anomalous sections or tests. The Sections tab shows
+paginated anomalies and unassessed sections with their window details.
+Leaving the page does not cancel execution.
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -422,15 +425,15 @@ paginated results and window details. Leaving the page does not cancel execution
 | `GET /api/batch-analysis-runs/?batch=<uuid>` | Paginated history for an explicit batch. |
 | `GET /api/batch-analysis-runs/options/?batch=<uuid>` | Test choices belonging to the batch's device types, including missing expected tests. |
 | `GET /api/batch-analysis-runs/{id}/` | State and completed/failed/skipped item counts. |
-| `GET /api/batch-analysis-runs/{id}/items/` | Paginated rows; optional serial `search` and `decision=anomaly`, `normal` or `unassessed`. |
-| `GET /api/batch-analysis-runs/{id}/serials/` | Paginated serial decisions and whole-job summary; supports `search` and `decision`. |
+| `GET /api/batch-analysis-runs/{id}/items/` | Paginated rows; optional serial `search` and `decision=anomaly`, `normal`, `unassessed` or `needs_review`. |
+| `GET /api/batch-analysis-runs/{id}/serials/` | Serial decisions and whole-job summary. Use `all_rows=true` to return all matching serials in one response. |
 | `GET /api/batch-analysis-runs/{id}/report/?device_run=<uuid>` | One serial's tests, signal plots and saved section scores; the serial must belong to this job. |
 | `GET /api/batch-analysis-runs/{id}/pdf/?device_run=<uuid>` | Download one serial's PDF on demand. Requires report permissions; returns a private, non-cacheable attachment generated entirely in memory. |
 
 Reports read stored results without loading weights or running inference. Signal
 names/bindings, section bounds, sample rates and thresholds use saved settings;
 raw samples come from the current stored measurements. All windows contribute to
-counts and merged anomaly ranges. Exact window rows remain paginated in All sections.
+counts and merged anomaly ranges. Exact window rows remain paginated in Sections.
 Reports retain the legacy coverage/highlights and decision logic within the current
 application UI. The report uses the same signal chart as serial details, with full
 samples cached per test and saved section/anomaly overlays. Zoom, pan, signal toggles,

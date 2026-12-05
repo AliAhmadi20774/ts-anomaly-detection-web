@@ -56,7 +56,11 @@ class BatchAnalysisTaskSerializer(serializers.ModelSerializer):
 
 class BatchAnalysisItemsQuerySerializer(serializers.Serializer):
     search = serializers.CharField(required=False, max_length=128)
-    decision = serializers.ChoiceField(choices=["anomaly", "normal", "unassessed"], required=False)
+    decision = serializers.ChoiceField(choices=["anomaly", "normal", "unassessed", "needs_review"], required=False)
+
+
+class BatchAnalysisSerialsQuerySerializer(BatchAnalysisItemsQuerySerializer):
+    all_rows = serializers.BooleanField(default=False)
 
 
 class BatchAnalysisOptionsQuerySerializer(serializers.Serializer):

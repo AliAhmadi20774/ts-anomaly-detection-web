@@ -1,7 +1,7 @@
 import { Link } from '@umijs/max';
 import { Alert, Button, Input, Progress, Select, Spin, Table, Tabs, Tag } from 'antd';
 import { type Key, useEffect, useState } from 'react';
-import { type BatchAnalysisItem, type BatchAnalysisJob, batchAnalyses } from '@/services/batchAnalyses';
+import { type BatchAnalysisItem, type BatchAnalysisJob, batchAnalyses, type BatchDecisionFilter } from '@/services/batchAnalyses';
 import type { Page } from '@/services/definitions';
 import AnalysisResults from './AnalysisResults';
 import BatchReport from './reports/BatchReport';
@@ -21,7 +21,7 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
   const [tick, setTick] = useState(0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const [decision, setDecision] = useState<string>();
+  const [decision, setDecision] = useState<BatchDecisionFilter>('needs_review');
   const [items, setItems] = useState<Page<BatchAnalysisItem>>();
   const [loading, setLoading] = useState(false);
   const [itemsError, setItemsError] = useState<string>();
@@ -60,9 +60,12 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
     return () => controller.abort();
   }, [id, page, search, decision, tick, canViewItems]);
 
-  const resultTag = (item: BatchAnalysisItem) => item.decision === 'anomaly' ? <Tag color="error">Anomaly</Tag>
-    : item.decision === 'normal' ? <Tag color="success">Normal</Tag>
-      : <Tag color={item.status === 'failed' || item.status === 'interrupted' ? 'error' : 'default'} title={item.error_message}>{itemStatus[item.status]}</Tag>;
+  const resultTag = (item: BatchAnalysisItem) => {
+    if (item.decision === 'anomaly') return <Tag color="error">Anomaly</Tag>;
+    if (item.decision === 'normal') return <Tag color="success">Normal</Tag>;
+    const failed = item.status === 'failed' || item.status === 'interrupted';
+    return <Tag color={failed ? 'error' : 'default'} title={item.error_message}>{itemStatus[item.status]}</Tag>;
+  };
 
   return <section aria-label="Batch analysis results" className="batch-analysis-results">
     {error && <Alert type="error" showIcon title={error} action={<Button size="small" onClick={() => setRetry((value) => value + 1)}>Retry</Button>} />}
@@ -82,13 +85,13 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
     {canViewItems && <Tabs items={[
       { key: 'report', label: 'Report', children: <BatchReport id={id} batchId={batchId} canViewReport={canViewReport}
         revision={`${refresh}:${job?.completed_count}:${job?.status}`} /> },
-      { key: 'sections', label: 'All sections', children: <>
+      { key: 'sections', label: 'Sections', children: <>
       <div className="batch-analysis-filters">
         <Input aria-label="Search analysis serials" placeholder="Find a serial" allowClear value={search}
           onChange={(event) => { setSearch(event.target.value); setPage(1); setExpanded([]); }} />
-        <Select aria-label="Batch result filter" value={decision ?? 'all'}
-          options={[{ value: 'all', label: 'All results' }, { value: 'anomaly', label: 'Anomalies only' }, { value: 'normal', label: 'Normal only' }, { value: 'unassessed', label: 'Not assessed' }]}
-          onChange={(value) => { setDecision(value === 'all' ? undefined : value); setPage(1); setExpanded([]); }} />
+        <Select aria-label="Batch result filter" value={decision}
+          options={[{ value: 'needs_review', label: 'Needs review' }, { value: 'anomaly', label: 'Anomalies only' }, { value: 'unassessed', label: 'Not assessed' }]}
+          onChange={(value) => { setDecision(value); setPage(1); setExpanded([]); }} />
       </div>
       {itemsError && <Alert type="error" showIcon title={itemsError} action={<Button size="small" onClick={() => setTick((value) => value + 1)}>Retry</Button>} />}
       <Table<BatchAnalysisItem> rowKey="id" size="small" dataSource={items?.results ?? []} loading={loading}

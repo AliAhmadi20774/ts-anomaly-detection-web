@@ -4,30 +4,43 @@ from collections import defaultdict
 import math
 from uuid import UUID
 
-from django.db.models import Case, CharField, Count, Exists, OuterRef, Subquery, Value, When
+from django.db.models import Case, CharField, Count, Exists, F, Func, OuterRef, Subquery, Value, When
 
 from algorithms.models import WindowResult
 from algorithms.services.signal_data import SignalData
 from devices.models import DeviceRun, SignalTrace
 
 
-def report_serials(job):
+def report_serials(job, *, sort="serial"):
     """A serial is normal only when every planned analysis has scored windows."""
     tasks = job.items.filter(device_run_id=OuterRef("pk"))
     unassessed = tasks.annotate(
         has_windows=Exists(WindowResult.objects.filter(analysis_run__batch_task_id=OuterRef("pk"))),
     ).exclude(status="succeeded", has_windows=True)
-    return DeviceRun.objects.filter(pk__in=job.items.values("device_run_id")).annotate(
+    anomalous = tasks.filter(status="succeeded", analysis__windows__status="anomaly")
+    serials = DeviceRun.objects.filter(pk__in=job.items.values("device_run_id")).annotate(
         saved_serial_number=Subquery(tasks.order_by("position").values("serial_number")[:1]),
-        has_anomaly=Exists(tasks.filter(status="succeeded", analysis__windows__status="anomaly")),
+        has_anomaly=Exists(anomalous),
         has_unassessed=Exists(unassessed),
-        anomalous_test_count=Subquery(tasks.filter(status="succeeded", analysis__windows__status="anomaly")
-            .order_by().values("device_run_id").annotate(total=Count("test_id", distinct=True)).values("total")[:1]),
     ).annotate(decision=Case(
         When(has_anomaly=True, then=Value("anomaly")),
         When(has_unassessed=True, then=Value("unassessed")),
         default=Value("normal"), output_field=CharField(),
-    )).order_by("saved_serial_number", "id")
+    ))
+    serial_order = ("saved_serial_number", "id")
+    if sort not in ("anomalous_sections", "severity"):
+        return serials.order_by(*serial_order)
+
+    # Use saved labels so two model configurations or repeated runs of the
+    # same section count once, while identically named sections in two tests
+    # remain distinct.
+    identity = Func("test_id", "section_name", function="ROW") if sort == "anomalous_sections" else F("test_id")
+    totals = anomalous.order_by().values("device_run_id").annotate(
+        total=Count(identity, distinct=True),
+    ).values("total")
+    return serials.alias(anomaly_sort_count=Subquery(totals[:1])).order_by(
+        F("anomaly_sort_count").desc(nulls_last=True), *serial_order,
+    )
 
 
 def serial_summaries(job, serials):

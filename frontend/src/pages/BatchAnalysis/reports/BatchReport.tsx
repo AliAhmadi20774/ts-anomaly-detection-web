@@ -2,7 +2,7 @@ import { Link, useModel } from '@umijs/max';
 import { Alert, Button, Input, Select, Space, Table, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import useOpenedImages from '@/hooks/useOpenedImages';
-import { batchAnalyses, type ReportSerial, type ReportSerials } from '@/services/batchAnalyses';
+import { batchAnalyses, type BatchDecisionFilter, type BatchReportSort, type ReportSerial, type ReportSerials } from '@/services/batchAnalyses';
 import SerialPdfButton from './SerialPdfButton';
 import ImageLinks from './ImageLinks';
 
@@ -10,11 +10,10 @@ export default function BatchReport({ id, batchId, revision, canViewReport }: {
   id: string; batchId: string; revision: string; canViewReport: boolean;
 }) {
   const [data, setData] = useState<ReportSerials>();
-  const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const [decision, setDecision] = useState<string>();
+  const [decision, setDecision] = useState<BatchDecisionFilter | 'all'>('all');
   const [test, setTest] = useState<string>();
-  const [sort, setSort] = useState('serial');
+  const [sort, setSort] = useState<BatchReportSort>('serial');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [retry, setRetry] = useState(0);
@@ -25,33 +24,36 @@ export default function BatchReport({ id, batchId, revision, canViewReport }: {
     setLoading(true);
     setError(undefined);
     const timer = setTimeout(() => {
-      batchAnalyses.serials(id, page, search, decision, controller.signal, test, sort).then((result) => {
+      batchAnalyses.serials(id, search, decision === 'all' ? undefined : decision, controller.signal, test, sort).then((result) => {
         if (!controller.signal.aborted) setData(result);
       }).catch((failure) => { if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not load the dashboard.'); })
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, search ? 250 : 0);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [id, page, search, decision, test, sort, revision, retry]);
+  }, [id, search, decision, test, sort, revision, retry]);
   const reportPath = (serial: string) => `/serial-batches/${batchId}/analysis/${id}/serials/${serial}`;
   return <section className="batch-report" aria-label="Batch report">
     <div className="batch-report-controls">
       <Input aria-label="Search report serials" placeholder="Search by serial number, section, or test" allowClear value={search}
-        onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
-      <Select aria-label="Report status filter" value={decision ?? 'all'} options={[
-        { value: 'all', label: 'All statuses' }, { value: 'anomaly', label: 'Only anomaly' },
-        { value: 'normal', label: 'Only normal' }, { value: 'unassessed', label: 'Not evaluated' },
-      ]} onChange={(value) => { setDecision(value === 'all' ? undefined : value); setPage(1); }} />
+        onChange={(event) => setSearch(event.target.value)} />
+      <Select aria-label="Report status filter" value={decision} options={[
+        { value: 'all', label: 'All statuses' }, { value: 'needs_review', label: 'Needs review' },
+        { value: 'anomaly', label: 'Anomalies only' }, { value: 'normal', label: 'Normal only' },
+        { value: 'unassessed', label: 'Not evaluated' },
+      ]} onChange={setDecision} />
       <Select aria-label="Report test filter" value={test ?? 'all'} options={[{ value: 'all', label: 'All tests' },
         ...(data?.tests ?? []).map((item) => ({ value: item.test_id, label: item.test_name }))]}
-        onChange={(value) => { setTest(value === 'all' ? undefined : value); setPage(1); }} />
-      <Select aria-label="Report sort" value={sort} options={[{ value: 'serial', label: 'Sort by serial' }, { value: 'severity', label: 'Sort by severity' }]}
-        onChange={(value) => { setSort(value); setPage(1); }} />
+        onChange={(value) => setTest(value === 'all' ? undefined : value)} />
+      <Select aria-label="Report sort" className="batch-report-sort" value={sort} options={[
+        { value: 'serial', label: 'Serial number (A–Z)' },
+        { value: 'anomalous_sections', label: 'Most anomalous sections' },
+        { value: 'severity', label: 'Most anomalous tests' },
+      ]} onChange={setSort} />
     </div>
     {error && <Alert type="error" showIcon title={error} action={<Button onClick={() => setRetry((value) => value + 1)}>Retry</Button>} />}
     <Table<ReportSerial> rowKey="id" size="small" dataSource={data?.results ?? []} loading={loading}
       scroll={{ x: 850 }} locale={{ emptyText: 'No rows match the current filters.' }}
-      pagination={{ current: page, pageSize: 20, total: data?.count ?? 0, hideOnSinglePage: true,
-        showSizeChanger: false, onChange: setPage }} columns={[
+      pagination={false} columns={[
         { title: 'Serial', dataIndex: 'serial_number', render: (value) => <strong>{value}</strong> },
         { title: 'Status', render: (_, serial) => <Tag color={serial.decision === 'anomaly' ? 'error' : serial.decision === 'normal' ? 'success' : 'default'}>
           {serial.decision === 'anomaly' ? 'Anomaly' : serial.decision === 'normal' ? 'Normal' : 'Not evaluated'}

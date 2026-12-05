@@ -19,7 +19,7 @@ from rest_framework.viewsets import ReadOnlyModelViewSet
 
 from algorithms.api.batch_serializers import (
     BatchAnalysisItemsQuerySerializer, BatchAnalysisOptionsQuerySerializer, BatchAnalysisRequestSerializer,
-    BatchAnalysisRunSerializer, BatchAnalysisTaskSerializer,
+    BatchAnalysisRunSerializer, BatchAnalysisSerialsQuerySerializer, BatchAnalysisTaskSerializer,
 )
 from algorithms.api.pagination import AnalysisPagination
 from algorithms.api.permissions import BatchAnalysisPermissions
@@ -102,12 +102,17 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
         data = query.validated_data
         if "search" in data:
             items = items.filter(serial_number__icontains=data["search"])
-        if data.get("decision") == "anomaly":
+        decision = data.get("decision")
+        scored = Q(status="succeeded", window_count__gt=0)
+        normal = scored & Q(anomaly_count=0)
+        if decision == "anomaly":
             items = items.filter(status="succeeded", anomaly_count__gt=0)
-        elif data.get("decision") == "normal":
-            items = items.filter(status="succeeded", anomaly_count=0, window_count__gt=0)
-        elif data.get("decision") == "unassessed":
-            items = items.exclude(status="succeeded", window_count__gt=0)
+        elif decision == "normal":
+            items = items.filter(normal)
+        elif decision == "unassessed":
+            items = items.exclude(scored)
+        elif decision == "needs_review":
+            items = items.exclude(normal)
         page = self.paginate_queryset(items)
         output = BatchAnalysisTaskSerializer(page, many=True)
         return self.get_paginated_response(output.data)
@@ -115,25 +120,30 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
     @action(detail=True, methods=["get"])
     def serials(self, request, pk=None):
         job = self.get_object()
-        serials = report_serials(job)
+        serials = report_serials(job, sort=request.query_params.get("sort", "serial"))
         summary = serials.aggregate(
             total=Count("pk"), anomaly=Count("pk", filter=Q(decision="anomaly")),
             normal=Count("pk", filter=Q(decision="normal")), unassessed=Count("pk", filter=Q(decision="unassessed")),
         )
-        query = BatchAnalysisItemsQuerySerializer(data=request.query_params)
+        query = BatchAnalysisSerialsQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         if search := query.validated_data.get("search"):
             matches = job.items.filter(Q(test_name__icontains=search) | Q(section_name__icontains=search)).values("device_run_id")
             serials = serials.filter(Q(saved_serial_number__icontains=search) | Q(pk__in=matches))
-        if decision := query.validated_data.get("decision"):
+        decision = query.validated_data.get("decision")
+        if decision == "needs_review":
+            serials = serials.exclude(decision="normal")
+        elif decision:
             serials = serials.filter(decision=decision)
         if request.query_params.get("test"):
             test_id = serializers.UUIDField().run_validation(request.query_params["test"])
             serials = serials.filter(pk__in=job.items.filter(test_id=test_id).values("device_run_id"))
-        if request.query_params.get("sort") == "severity":
-            serials = serials.order_by("-has_anomaly", "-anomalous_test_count", "saved_serial_number", "id")
-        page = self.paginate_queryset(serials)
-        output = self.get_paginated_response(serial_summaries(job, page))
+        if query.validated_data["all_rows"]:
+            rows = serial_summaries(job, serials)
+            output = Response({"count": len(rows), "next": None, "previous": None, "results": rows})
+        else:
+            page = self.paginate_queryset(serials)
+            output = self.get_paginated_response(serial_summaries(job, page))
         output.data["summary"] = summary
         output.data["tests"] = list(job.items.order_by("test_name", "test_id").values("test_id", "test_name").distinct())
         return output

@@ -35,6 +35,7 @@
 .batch-report-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 16px; }
 .batch-report-controls > .ant-input-affix-wrapper { min-width: 240px; flex: 1; }
 .batch-report-controls > .ant-select { min-width: 155px; }
+.batch-report-controls > .ant-select.batch-report-sort { min-width: min(220px, 100%); }
 .batch-report-muted { color: #667085; font-size: 12px; }
 .batch-report-image-link {
   display: flex;

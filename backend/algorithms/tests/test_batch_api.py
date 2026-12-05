@@ -405,6 +405,56 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         response = self.client.get(reverse("batch-analysis-run-serials", args=[selected.pk]))
         self.assertEqual(response.data["summary"], {"total": 2, "anomaly": 0, "normal": 2, "unassessed": 0})
 
+    def test_serial_report_can_return_all_matching_rows_above_the_page_limit(self):
+        DeviceRun.objects.bulk_create([
+            DeviceRun(batch=self.batch, device_type=self.device, serial_number=f"SN-{index:03d}")
+            for index in range(100, 203)
+        ])
+        job = self.create_job(self.test.pk)
+        url = reverse("batch-analysis-run-serials", args=[job.pk])
+        paginated = self.client.get(url, {"page_size": 100}).data
+        self.assertEqual(len(paginated["results"]), 100)
+        report = self.client.get(url, {"all_rows": True, "page_size": 1}).data
+        serials = [row["serial_number"] for row in report["results"]]
+        self.assertEqual(report["count"], 105)
+        self.assertEqual(serials, ["SN-001", "SN-002", *(f"SN-{index:03d}" for index in range(100, 203))])
+        self.assertIsNone(report["next"])
+        filtered = self.client.get(url, {"all_rows": True, "search": "SN-20"}).data
+        self.assertEqual(filtered["count"], 3)
+        self.assertEqual(filtered["summary"]["total"], 105)
+
+    def test_serials_sort_by_distinct_anomalous_sections_before_pagination(self):
+        SignalTrace.objects.filter(test_run=self.runs[0]).update(samples=[0, 0, 0, 12])
+        SignalTrace.objects.filter(test_run=self.runs[1]).update(samples=[6, 6, 6, 6])
+        second = TestSection.objects.create(
+            test=self.test, name="End", position=1, start_sample=0, end_sample=3,
+        )
+        for section, name, threshold in (
+            (self.config.section, "Alternate A", 50),
+            (self.config.section, "Alternate B", 50),
+            (second, "Current", 20),
+        ):
+            config = SectionModelConfig.objects.create(
+                section=section, name=name, model_version=self.config.model_version,
+                threshold=threshold, critical_threshold=threshold,
+                stride=1, batch_size=2, inference_params=self.config.inference_params,
+            )
+            SectionModelInput.objects.create(config=config, feature_name="current_a", signal=self.signal)
+
+        job = self.create_job(self.test.pk)
+        self.execute()
+        url = reverse("batch-analysis-run-serials", args=[job.pk])
+        default = self.client.get(url).data["results"]
+        self.assertEqual([row["serial_number"] for row in default], ["SN-001", "SN-002"])
+        self.assertEqual([row["tests"][0]["anomalous_sections"] for row in default], [1, 2])
+        for page, serial in ((1, "SN-002"), (2, "SN-001")):
+            response = self.client.get(url, {"sort": "anomalous_sections", "page_size": 1, "page": page})
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data["count"], 2)
+            self.assertEqual([row["serial_number"] for row in response.data["results"]], [serial])
+        by_tests = self.client.get(url, {"sort": "severity"}).data["results"]
+        self.assertEqual([row["serial_number"] for row in by_tests], ["SN-001", "SN-002"])
+
     def test_report_uses_saved_bindings_bounds_thresholds_and_all_anomaly_intervals(self):
         unrelated = SignalDefinition.objects.create(test=self.test, name="humidity_pct")
         SignalTrace.objects.create(test_run=self.runs[0], signal_definition=unrelated, samples=[90, 90, 90, 90])

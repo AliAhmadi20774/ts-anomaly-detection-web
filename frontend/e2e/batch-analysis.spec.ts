@@ -2,7 +2,10 @@ import { expect, type Page, test } from '@playwright/test';
 
 test.use({ actionTimeout: 15_000 });
 
-async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: boolean; permissions?: string[]; images?: boolean; imageCount?: number } = {}) {
+async function mockBatchApi(page: Page, options: {
+  saved?: boolean; conflict?: boolean; permissions?: string[]; images?: boolean; imageCount?: number; paginateReview?: boolean;
+  rankedReport?: boolean;
+} = {}) {
   const requests: string[] = [];
   const posts: unknown[] = [];
   let roles = options.permissions;
@@ -13,6 +16,8 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
   const job = () => ({ id: 'job-one', batch: 'batch', test: null, test_name: '', status: complete ? 'completed' : 'running',
     generate_images: Boolean(options.images), created_at: '2026-11-22T07:00:00Z', total_count: 45, completed_count: complete ? 45 : 10, failed_count: 0, skipped_count: 2 });
   const paged = (results: unknown[], count = results.length) => ({ count, next: null, previous: null, results });
+  const matchesDecision = (value: string, requested: string | null) =>
+    requested === 'needs_review' ? value !== 'normal' : !requested || value === requested;
   await page.context().route('**/backend/api/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -45,11 +50,13 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
       const rows = Array.from({ length: 45 }, (_, index) => ({
         id: `item-${index}`, device_run: `serial-${index % 2}`, serial_number: index % 2 ? 'SN-002' : 'SN-001',
         test_name: index >= 43 ? 'Other test' : 'Current test', section_name: index >= 43 ? '' : 'Start', config_name: 'Current',
-        status: index === 43 ? 'missing_test' : index === 44 ? 'unconfigured' : !complete && index >= 10 ? 'pending' : 'succeeded',
+        status: index === 43 ? 'missing_test' : index === 44 ? 'unconfigured' : !complete && index >= 10 ? 'pending'
+          : options.paginateReview && index >= 22 ? 'failed' : 'succeeded',
         analysis_id: index < 43 && (complete || index < 10) ? `analysis-${index}` : null,
         threshold: index < 43 ? 0.35 : null, critical_threshold: index < 43 ? 0.45 : null, window_count: index < 43 ? 39 : 0, anomaly_count: index === 0 ? 3 : 0,
-        decision: index >= 43 || (!complete && index >= 10) ? 'unassessed' : index === 0 ? 'anomaly' : 'normal', error_message: '',
-      })).filter((item) => (!url.searchParams.get('decision') || item.decision === url.searchParams.get('decision'))
+        decision: index >= (options.paginateReview ? 22 : 43) || (!complete && index >= 10)
+          ? 'unassessed' : index === 0 ? 'anomaly' : 'normal', error_message: '',
+      })).filter((item) => matchesDecision(item.decision, url.searchParams.get('decision'))
         && (!url.searchParams.get('search') || item.serial_number.includes(url.searchParams.get('search')!)));
       const offset = (Number(url.searchParams.get('page') || 1) - 1) * 20;
       return respond(paged(rows.slice(offset, offset + 20), rows.length));
@@ -61,7 +68,7 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
     if (path.endsWith('/batch-analysis-runs/job-one/image/')) return route.fulfill({ contentType: 'image/png',
       body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1cAAAAASUVORK5CYII=', 'base64') });
     if (path.endsWith('/batch-analysis-runs/job-one/serials/')) {
-      const rows = [
+      const serials = [
         { id: 'serial-0', serial_number: 'SN-001', decision: 'anomaly', has_unassessed: true,
           images_requested: Boolean(options.images), image_failures: 0,
           images: options.imageCount ? Array.from({ length: options.imageCount }, (_, index) => ({
@@ -70,9 +77,44 @@ async function mockBatchApi(page: Page, options: { saved?: boolean; conflict?: b
             { analysis_id: 'image-two', test_name: 'Current test', section_name: 'End', config_name: 'Current' }] : [] },
         { id: 'serial-1', serial_number: 'SN-002', decision: 'unassessed', has_unassessed: true,
           images_requested: Boolean(options.images), image_failures: options.images ? 1 : 0, images: [] },
-      ].filter((serial) => (!url.searchParams.get('search') || serial.serial_number.includes(url.searchParams.get('search')!))
-        && (!url.searchParams.get('decision') || serial.decision === url.searchParams.get('decision')));
-      return respond({ ...paged(rows.map(serial => ({ ...serial, test_count: 2, evaluated_tests: 1, tests: [{ id: 'test-one', name: 'Current test', evaluated: true, status: serial.decision === 'anomaly' ? 'anomaly' : 'normal', total_sections: 1, anomalous_sections: serial.decision === 'anomaly' ? 1 : 0, sections_with_anomaly: serial.decision === 'anomaly' ? ['Start'] : [] }, { id: 'test-two', name: 'Other test', evaluated: false, status: 'unconfigured', total_sections: 0, anomalous_sections: 0, sections_with_anomaly: [] }] }))), summary: { total: 2, anomaly: 1, normal: 0, unassessed: 1 }, tests: [{ test_id: 'test-one', test_name: 'Current test' }, { test_id: 'test-two', test_name: 'Other test' }] });
+        { id: 'serial-2', serial_number: 'SN-003', decision: 'normal', has_unassessed: false,
+          images_requested: Boolean(options.images), image_failures: 0, images: [] },
+      ];
+      if (options.rankedReport) {
+        serials.push({ id: 'serial-3', serial_number: 'SN-004', decision: 'anomaly', has_unassessed: false,
+          images_requested: false, image_failures: 0, images: [] });
+        for (let index = 5; index <= 62; index++) {
+          serials.push({ id: `serial-${index - 1}`, serial_number: `SN-${String(index).padStart(3, '0')}`, decision: 'normal',
+            has_unassessed: false, images_requested: false, image_failures: 0, images: [] });
+        }
+      }
+      const rows = serials.filter((serial) => (!url.searchParams.get('search') || serial.serial_number.includes(url.searchParams.get('search')!))
+        && matchesDecision(serial.decision, url.searchParams.get('decision')));
+      const anomalousSections = (serial: typeof rows[number]) =>
+        serial.id === 'serial-3' ? ['Start', 'End'] : serial.decision === 'anomaly' ? ['Start'] : [];
+      if (url.searchParams.get('sort') === 'anomalous_sections') {
+        rows.sort((a, b) => anomalousSections(b).length - anomalousSections(a).length);
+      }
+      const allRows = url.searchParams.get('all_rows') === 'true';
+      return respond({
+        ...paged((allRows ? rows : rows.slice(0, 20)).map((serial) => ({
+          ...serial, test_count: 2, evaluated_tests: 1,
+          tests: [
+            { id: 'test-one', name: 'Current test', evaluated: true, status: serial.decision === 'anomaly' ? 'anomaly' : 'normal',
+              total_sections: serial.id === 'serial-3' ? 2 : 1, anomalous_sections: anomalousSections(serial).length,
+              sections_with_anomaly: anomalousSections(serial) },
+            { id: 'test-two', name: 'Other test', evaluated: false, status: 'unconfigured', total_sections: 0,
+              anomalous_sections: 0, sections_with_anomaly: [] },
+          ],
+        })), rows.length),
+        summary: {
+          total: serials.length,
+          anomaly: serials.filter((serial) => serial.decision === 'anomaly').length,
+          normal: serials.filter((serial) => serial.decision === 'normal').length,
+          unassessed: serials.filter((serial) => serial.decision === 'unassessed').length,
+        },
+        tests: [{ test_id: 'test-one', test_name: 'Current test' }, { test_id: 'test-two', test_name: 'Other test' }],
+      });
     }
     if (path.endsWith('/batch-analysis-runs/job-one/report/')) {
       const second = url.searchParams.get('device_run') === 'serial-1';
@@ -110,6 +152,39 @@ test('serial details have measurement actions without standalone anomaly analysi
   expect(api.posts).toHaveLength(0);
 });
 
+test('shows all report rows on one page and can sort by anomalous sections', async ({ page }) => {
+  await mockBatchApi(page, { saved: true, rankedReport: true });
+  await page.goto('/serial-batches/batch/analysis');
+  const report = page.getByRole('region', { name: 'Batch report', exact: true });
+  const rows = report.getByRole('table').getByRole('row');
+  await expect(rows.nth(1)).toContainText('SN-001', { timeout: 30_000 });
+  await expect(rows.nth(3)).toContainText('SN-003');
+  await expect(rows.nth(3)).toContainText('Normal');
+  await expect(rows).toHaveCount(63);
+  await expect(rows.last()).toContainText('SN-062');
+  await expect(report.getByTitle('Next Page')).toHaveCount(0);
+  const sort = report.getByRole('combobox', { name: 'Report sort' });
+  const sortMenu = page.locator('.ant-select-dropdown:visible');
+  const expectFullSortLabels = async () => {
+    for (const label of ['Most anomalous sections', 'Most anomalous tests']) {
+      const option = sortMenu.getByText(label, { exact: true });
+      await expect(option).toBeVisible();
+      await expect.poll(() => option.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    }
+  };
+  await sort.click();
+  await expectFullSortLabels();
+  await sortMenu.getByText('Most anomalous sections', { exact: true }).click();
+  await expect(rows.nth(1)).toContainText('SN-004');
+  await expect(report.getByRole('row').filter({ hasText: 'SN-003' })).toBeVisible();
+  await report.getByRole('combobox', { name: 'Report status filter' }).click();
+  await page.getByText('Needs review', { exact: true }).click();
+  await expect(report.getByRole('row').filter({ hasText: 'SN-003' })).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await sort.click();
+  await expectFullSortLabels();
+});
+
 test('opens anomaly images in new tabs and remembers each opened image after reload', async ({ page }) => {
   const api = await mockBatchApi(page, { images: true });
   await page.goto('/serial-batches/batch/analysis');
@@ -126,6 +201,7 @@ test('opens anomaly images in new tabs and remembers each opened image after rel
   const first = page.getByRole('link', { name: 'Current test / Start / Current', exact: true });
   const second = page.getByRole('link', { name: 'Current test / End / Current', exact: true });
   await expect(first).toHaveAttribute('title', /Not opened$/);
+  await expect(page.getByRole('row').filter({ hasText: 'SN-003' })).toBeVisible();
   await expect(first).toHaveAttribute('target', '_blank');
   await expect(first).toHaveAttribute('rel', 'noopener noreferrer');
   await expect(first).toHaveCSS('color', 'rgb(207, 19, 34)');
@@ -249,7 +325,7 @@ test('downloads a PDF only for the chosen serial on demand from the dashboard an
 });
 
 test('runs all tests once, polls progress, reopens history and reviews filtered results in the app', async ({ page }) => {
-  const api = await mockBatchApi(page);
+  const api = await mockBatchApi(page, { paginateReview: true });
   await page.goto('/serial-batches/batch');
   await expect(page.getByRole('button', { name: 'Anomaly detection', exact: true })).toBeVisible({ timeout: 30_000 });
   expect(api.requests.filter((url) => url.includes('batch-analysis-runs'))).toEqual([]);
@@ -271,7 +347,7 @@ test('runs all tests once, polls progress, reopens history and reviews filtered 
   await expect(drawer.getByText('45 / 45', { exact: true })).toBeVisible();
   await expect(run).toBeEnabled();
   expect(api.posts).toHaveLength(1);
-  await drawer.getByRole('tab', { name: 'All sections', exact: true }).click();
+  await drawer.getByRole('tab', { name: 'Sections', exact: true }).click();
   await drawer.getByRole('combobox', { name: 'Batch result filter' }).click();
   await drawer.getByRole('combobox', { name: 'Batch result filter' }).press('ArrowDown');
   await drawer.getByRole('combobox', { name: 'Batch result filter' }).press('Enter');

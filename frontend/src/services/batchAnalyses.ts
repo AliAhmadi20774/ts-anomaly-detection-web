@@ -86,16 +86,19 @@ export interface SerialReport {
   tests: ReportTest[];
 }
 
+export type BatchDecisionFilter = BatchAnalysisItem['decision'] | 'needs_review';
+export type BatchReportSort = 'serial' | 'anomalous_sections' | 'severity';
+
 export const batchAnalyses = {
   options: (batch: string, signal?: AbortSignal) =>
     apiRequest<{ tests: { id: string; name: string }[] }>('/batch-analysis-runs/options/', { params: { batch }, signal }),
   history: (batch: string, page: number, signal?: AbortSignal) =>
     apiRequest<Page<BatchAnalysisJob>>('/batch-analysis-runs/', { params: { batch, page, page_size: 50 }, signal }),
   detail: (id: string, signal?: AbortSignal) => apiRequest<BatchAnalysisJob>(`/batch-analysis-runs/${id}/`, { signal }),
-  items: (id: string, page: number, search: string, decision?: string, signal?: AbortSignal) =>
+  items: (id: string, page: number, search: string, decision?: BatchDecisionFilter, signal?: AbortSignal) =>
     apiRequest<Page<BatchAnalysisItem>>(`/batch-analysis-runs/${id}/items/`, { params: { page, page_size: 20, search, decision }, signal }),
-  serials: (id: string, page: number, search: string, decision?: string, signal?: AbortSignal, test?: string, sort?: string) =>
-    apiRequest<ReportSerials>(`/batch-analysis-runs/${id}/serials/`, { params: { page, page_size: 20, search, decision, test, sort }, signal }),
+  serials: (id: string, search: string, decision?: BatchDecisionFilter, signal?: AbortSignal, test?: string, sort?: BatchReportSort) =>
+    apiRequest<ReportSerials>(`/batch-analysis-runs/${id}/serials/`, { params: { all_rows: 'true', search, decision, test, sort }, signal }),
   report: (id: string, device_run: string, signal?: AbortSignal) =>
     apiRequest<SerialReport>(`/batch-analysis-runs/${id}/report/`, { params: { device_run }, signal }),
   imageUrl: (id: string, analysis: string) =>
