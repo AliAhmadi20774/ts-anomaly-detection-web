@@ -90,7 +90,7 @@ def serial_summaries(job, serials):
             "has_unassessed": serial.has_unassessed, "test_count": len(tests),
             "evaluated_tests": sum(test["evaluated"] for test in tests), "tests": tests,
             "images": images[serial.pk], "image_failures": image_failures[serial.pk],
-            "images_requested": job.generate_images,
+            "images_requested": job.generate_images or job.generate_normal_images,
         })
     return output
 

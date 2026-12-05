@@ -14,7 +14,8 @@ async function mockBatchApi(page: Page, options: {
   let release = () => {};
   const startGate = new Promise<void>((resolve) => { release = resolve; });
   const job = () => ({ id: 'job-one', batch: 'batch', test: null, test_name: '', status: complete ? 'completed' : 'running',
-    generate_images: Boolean(options.images), created_at: '2026-11-22T07:00:00Z', total_count: 45, completed_count: complete ? 45 : 10, failed_count: 0, skipped_count: 2 });
+    generate_images: Boolean(options.images), generate_normal_images: false,
+    created_at: '2026-11-22T07:00:00Z', total_count: 45, completed_count: complete ? 45 : 10, failed_count: 0, skipped_count: 2 });
   const paged = (results: unknown[], count = results.length) => ({ count, next: null, previous: null, results });
   const matchesDecision = (value: string, requested: string | null) =>
     requested === 'needs_review' ? value !== 'normal' : !requested || value === requested;
@@ -188,14 +189,16 @@ test('shows all report rows on one page and can sort by anomalous sections', asy
 test('opens anomaly images in new tabs and remembers each opened image after reload', async ({ page }) => {
   const api = await mockBatchApi(page, { images: true });
   await page.goto('/serial-batches/batch/analysis');
-  const checkbox = page.getByRole('checkbox', { name: 'Generate images' });
+  const checkbox = page.getByRole('checkbox', { name: 'Generate anomaly images' });
+  const normals = page.getByRole('checkbox', { name: 'Generate normal images' });
   await expect(checkbox).toBeVisible({ timeout: 30_000 });
-  await expect(checkbox).not.toBeChecked();
+  await expect(checkbox).toBeChecked();
+  await expect(normals).not.toBeChecked();
   await expect(page.getByRole('button', { name: 'Run batch analysis' })).toBeEnabled();
-  await checkbox.check();
+  await normals.check();
   await page.getByRole('button', { name: 'Run batch analysis' }).click();
   await expect.poll(() => api.posts.length).toBe(1);
-  expect(api.posts).toEqual([{ batch: 'batch', test: null, generate_images: true }]);
+  expect(api.posts).toEqual([{ batch: 'batch', test: null, generate_images: true, generate_normal_images: true }]);
   api.finish();
   api.release();
   const first = page.getByRole('link', { name: 'Current test / Start / Current', exact: true });
@@ -339,7 +342,7 @@ test('runs all tests once, polls progress, reopens history and reviews filtered 
   api.release();
   await expect(drawer.getByText('10 / 45', { exact: true })).toBeVisible();
   await expect(run).toBeDisabled();
-  expect(api.posts).toEqual([{ batch: 'batch', test: null, generate_images: false }]);
+  expect(api.posts).toEqual([{ batch: 'batch', test: null, generate_images: true, generate_normal_images: false }]);
   await expect.poll(() => api.requests.filter((url) => url.endsWith('/job-one/')).length).toBeGreaterThan(1);
   await drawer.getByRole('button', { name: 'Back to batch', exact: true }).click();
   api.finish();
@@ -399,7 +402,7 @@ test('sends a selected test and handles another user starting the same batch wit
   api.release();
   await expect(drawer.getByRole('alert')).toContainText('already has an active analysis');
   await expect(drawer.getByText('10 / 45', { exact: true })).toBeVisible();
-  expect(api.posts).toEqual([{ batch: 'batch', test: 'test-one', generate_images: false }]);
+  expect(api.posts).toEqual([{ batch: 'batch', test: 'test-one', generate_images: true, generate_normal_images: false }]);
   await drawer.getByRole('button', { name: 'Refresh batch history' }).click();
   await expect(drawer.getByRole('button', { name: 'Run batch analysis', exact: true })).toBeDisabled();
   expect(api.posts).toHaveLength(1);

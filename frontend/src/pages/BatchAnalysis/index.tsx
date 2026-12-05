@@ -2,7 +2,7 @@ import { ArrowLeftOutlined, ExperimentOutlined, ReloadOutlined } from '@ant-desi
 import { history, useModel, useParams } from '@umijs/max';
 import { Alert, Button, Checkbox, Empty, Pagination, Select, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type BatchAnalysisJob, batchAnalyses } from '@/services/batchAnalyses';
+import { type BatchAnalysisJob, batchAnalyses, defaultBatchImageOptions } from '@/services/batchAnalyses';
 import { type CurrentUser, hasPermission } from '@/services/auth';
 import { ApiError } from '@/services/client';
 import type { Page } from '@/services/definitions';
@@ -17,7 +17,7 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
     'algorithms.view_analysisrun', 'algorithms.view_sectionmodelconfig', 'devices.view_testrun'].every((permission) => hasPermission(user, permission));
   const [tests, setTests] = useState<{ id: string; name: string }[]>([]);
   const [testId, setTestId] = useState('all');
-  const [generateImages, setGenerateImages] = useState(false);
+  const [images, setImages] = useState(defaultBatchImageOptions);
   const [optionsLoading, setOptionsLoading] = useState(canRun);
   const [optionsError, setOptionsError] = useState<string>();
   const [history, setHistory] = useState<Page<BatchAnalysisJob>>();
@@ -77,7 +77,7 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
     setStarting(true);
     setStartError(undefined);
     try {
-      const result = await batchAnalyses.start(batchId, testId === 'all' ? null : testId, generateImages);
+      const result = await batchAnalyses.start(batchId, testId === 'all' ? null : testId, images);
       if (mounted.current) { setSelectedId(result.id); setCurrentJob(result); }
     } catch (failure) {
       if (!mounted.current) return;
@@ -102,8 +102,10 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
           : <div className="batch-analysis-run-controls">
             <Select aria-label="Tests to analyze" className="analysis-selector" value={testId} loading={optionsLoading} disabled={starting || optionsLoading}
               options={[{ value: 'all', label: 'All tests' }, ...tests.map((test) => ({ value: test.id, label: test.name }))]} onChange={setTestId} />
-            <Checkbox checked={generateImages} disabled={starting || Boolean(hasActiveJob)}
-              onChange={(event) => setGenerateImages(event.target.checked)}>Generate images</Checkbox>
+            <Checkbox checked={images.generate_images} disabled={starting || Boolean(hasActiveJob)}
+              onChange={({ target }) => setImages({ ...images, generate_images: target.checked })}>Generate anomaly images</Checkbox>
+            <Checkbox checked={images.generate_normal_images} disabled={starting || Boolean(hasActiveJob)}
+              onChange={({ target }) => setImages({ ...images, generate_normal_images: target.checked })}>Generate normal images</Checkbox>
             <Button aria-label="Run batch analysis" type="primary" icon={<ExperimentOutlined aria-hidden="true" />} loading={starting}
               disabled={starting || optionsLoading || historyLoading || Boolean(historyError) || Boolean(hasActiveJob)} onClick={() => void start()}>Run analysis</Button>
           </div>}

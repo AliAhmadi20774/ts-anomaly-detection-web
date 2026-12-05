@@ -778,12 +778,13 @@ moving files or adding database relationships.
 
 ## Optional analysis images
 
-Enable **Generate images** before running a batch (off by default). The API accepts
-`generate_images: true` on `POST /api/batch-analysis-runs/`. Each successful section
-gets a legacy-style PNG: input and mean reconstruction share one plot, with
+**Generate anomaly images** is enabled by default. **Generate normal images** is
+an independent option and is off by default. The API accepts `generate_images`
+and `generate_normal_images` on `POST /api/batch-analysis-runs/`. Only selected
+successful sections get a PNG. Input and mean reconstruction share one plot, with
 window boundaries, score labels and yellow/red bands from the two thresholds.
 Only bound model-input signals are plotted; there is no separate MSE panel.
-Normal and anomalous sections are generated; the dashboard lists anomalous images only.
+The dashboard includes healthy serials. The Sections table shows anomalous and unassessed rows.
 
 ### On-demand serial PDF
 
@@ -805,8 +806,8 @@ Time is in seconds at the processed sample rate, anchored to the section start.
 Display sampling keeps first/last/min/max per bucket to retain peaks with bounded
 plot memory. Scoring always uses every complete window, independently of plotting.
 
-Like the legacy dashboard, the **Images** column links only sections with saved
-anomalous windows. Normal-section files remain stored but are not listed.
+The **Images** column links only sections with saved anomalous windows.
+Optional normal-section PNG files are stored without adding them to the table.
 Image links open the original PNG in a new tab. Unopened links are red; opened
 links are gray with a checkmark. Opening history is kept in browser storage per
 user and analysis job, survives reloads, and is not a shared review/audit record.

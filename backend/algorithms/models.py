@@ -262,6 +262,7 @@ class BatchAnalysisRun(models.Model):
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     max_workers = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     generate_images = models.BooleanField(default=False)
+    generate_normal_images = models.BooleanField(default=False)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     started_at = models.DateTimeField(null=True, blank=True)

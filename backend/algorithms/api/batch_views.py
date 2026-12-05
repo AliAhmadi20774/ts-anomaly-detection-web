@@ -67,8 +67,10 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
             serializer.is_valid(raise_exception=True)
             data = serializer.validated_data
             test = data.get("test")
-            job = create_batch_job(data["batch"].pk, test.pk if test else None, request.user,
-                                   generate_images=data["generate_images"])
+            job = create_batch_job(
+                data["batch"].pk, test.pk if test else None, request.user,
+                generate_images=data["generate_images"], generate_normal_images=data["generate_normal_images"],
+            )
         except BatchAlreadyRunning as error:
             return Response({"detail": str(error), "job_id": str(error.job_id)}, status=409)
         except DjangoValidationError as error:

@@ -78,7 +78,9 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         return SimpleNamespace(scores=torch.tensor(data, dtype=torch.float64).square().mean(dim=(1, 2)), reconstruction_repeats=reconstruction_repeats)
 
     def create_job(self, test=None):
-        response = self.client.post(self.url, {"batch": str(self.batch.pk), "test": str(test) if test else None}, format="json")
+        response = self.client.post(self.url, {
+            "batch": str(self.batch.pk), "test": str(test) if test else None, "generate_images": False,
+        }, format="json")
         self.assertEqual(response.status_code, 202, response.data)
         self.assertEqual(response.data["status"], "queued")
         return BatchAnalysisRun.objects.get(pk=response.data["id"])
@@ -126,11 +128,13 @@ class BatchAnalysisApiTests(APITransactionTestCase):
             self.assertEqual(list(analysis.windows.values_list("score", flat=True)), expected)
         self.assertIn("no-store", detail["Cache-Control"])
 
-    def image_job(self):
-        response = self.client.post(self.url, {"batch": str(self.batch.pk), "test": str(self.test.pk),
-                                              "generate_images": True}, format="json")
+    def image_job(self, **options):
+        response = self.client.post(self.url, {
+            "batch": str(self.batch.pk), "test": str(self.test.pk), **options,
+        }, format="json")
         self.assertEqual(response.status_code, 202, response.data)
-        self.assertTrue(response.data["generate_images"])
+        self.assertEqual(response.data["generate_images"], options.get("generate_images", True))
+        self.assertEqual(response.data["generate_normal_images"], options.get("generate_normal_images", False))
         def predict(data, *, reconstruction_repeats):
             inputs = torch.tensor(data, dtype=torch.float64)
             return SimpleNamespace(scores=inputs.square().mean(dim=(1, 2)), reconstruction=torch.zeros_like(inputs),
@@ -185,7 +189,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
 
     def test_dashboard_lists_only_images_of_sections_with_saved_anomalies(self):
         SignalTrace.objects.filter(test_run=self.runs[1]).update(samples=[0, 0, 0, 0])
-        job = self.image_job()
+        job = self.image_job(generate_normal_images=True)
         self.execute()
         self.assertEqual(AnalysisRun.objects.exclude(image="").count(), 2)
         # The saved scores decide visibility even after the current configuration changes.
@@ -197,6 +201,25 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(len(rows["SN-001"]["images"]), 1)
         self.assertEqual(rows["SN-002"]["images"], [])
         self.assertTrue(rows["SN-002"]["images_requested"])
+
+    def test_image_selection_skips_rendering_unselected_sections_and_hides_normal_rows(self):
+        SignalTrace.objects.filter(test_run=self.runs[1]).update(samples=[0, 0, 0, 0])
+        for options, expected_run in (
+            ({}, self.runs[0]),
+            ({"generate_images": False, "generate_normal_images": True}, self.runs[1]),
+        ):
+            with self.subTest(options=options):
+                job = self.image_job(**options)
+                with patch("algorithms.batch.images.save_analysis_image") as render:
+                    self.execute()
+                render.assert_called_once()
+                self.assertEqual(render.call_args.args[0].test_run_id, expected_run.pk)
+                for endpoint in ("batch-analysis-run-serials", "batch-analysis-run-items"):
+                    response = self.client.get(reverse(endpoint, args=[job.pk]), {"decision": "needs_review"})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.data["count"], 1)
+                    self.assertEqual(response.data["results"][0]["serial_number"], "SN-001")
+                self.assertEqual(job.items.filter(analysis__status="succeeded").count(), 2)
 
     def test_image_failure_is_visible_without_losing_analysis_results(self):
         job = self.image_job()

@@ -13,6 +13,7 @@ export interface BatchAnalysisJob {
   failed_count: number;
   skipped_count: number;
   generate_images: boolean;
+  generate_normal_images: boolean;
 }
 
 export interface BatchAnalysisItem {
@@ -86,8 +87,14 @@ export interface SerialReport {
   tests: ReportTest[];
 }
 
+type BatchImageOptions = Pick<BatchAnalysisJob, 'generate_images' | 'generate_normal_images'>;
 export type BatchDecisionFilter = BatchAnalysisItem['decision'] | 'needs_review';
 export type BatchReportSort = 'serial' | 'anomalous_sections' | 'severity';
+
+export const defaultBatchImageOptions: BatchImageOptions = {
+  generate_images: true,
+  generate_normal_images: false,
+};
 
 export const batchAnalyses = {
   options: (batch: string, signal?: AbortSignal) =>
@@ -105,6 +112,9 @@ export const batchAnalyses = {
     `/backend/api/batch-analysis-runs/${encodeURIComponent(id)}/image/?analysis=${encodeURIComponent(analysis)}`,
   pdf: (id: string, device_run: string, signal?: AbortSignal) =>
     apiRequest<Blob>(`/batch-analysis-runs/${id}/pdf/`, { params: { device_run }, responseType: 'blob', signal }),
-  start: (batch: string, test: string | null, generateImages = false) =>
-    apiRequest<BatchAnalysisJob>('/batch-analysis-runs/', { method: 'POST', data: { batch, test, generate_images: generateImages } }),
+  start: (batch: string, test: string | null, images = defaultBatchImageOptions) =>
+    apiRequest<BatchAnalysisJob>('/batch-analysis-runs/', {
+      method: 'POST',
+      data: { batch, test, ...images },
+    }),
 };

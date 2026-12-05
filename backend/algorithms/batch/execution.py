@@ -16,7 +16,7 @@ from django.db import close_old_connections, connections, transaction
 from algorithms.models import AnalysisRun, BatchAnalysisTask, SectionModelConfig, SectionModelInput
 from algorithms.preprocessing.windowing import SampleWindow
 from algorithms.services.inference import (
-    PreparedSection, begin_analysis, load_reconstruction_model, predict_windows,
+    AnalysisResult, PreparedSection, begin_analysis, load_reconstruction_model, predict_windows,
     save_analysis_failure, save_analysis_result,
 )
 from algorithms.services.model_cache import ModelCache, model_cache as shared_model_cache
@@ -119,6 +119,22 @@ def _load_signal_data(items: list[BatchAnalysisItem]) -> SignalData:
         connections.close_all()
 
 
+@dataclass(frozen=True, slots=True)
+class _ImageSelection:
+    anomalous: bool
+    normal: bool
+
+    @property
+    def enabled(self) -> bool:
+        return self.anomalous or self.normal
+
+    def includes(self, result: AnalysisResult) -> bool:
+        if self.anomalous == self.normal:
+            return self.enabled
+        has_anomaly = any(window.status == "anomaly" for window in result.windows)
+        return self.anomalous if has_anomaly else self.normal
+
+
 @dataclass(slots=True)
 class _SectionTask:
     index: int
@@ -134,10 +150,11 @@ class _SectionTask:
             self.item, analysis_run_id=self.analysis.pk, status="failed", error_message="Analysis execution failed.",
         ))
 
-    def finish(self, report):
+    def finish(self, report, images: _ImageSelection):
         try:
             result = self.prepared.result()
-            save_analysis_result(self.analysis, result, self.prepared.plot)
+            plot = self.prepared.plot if images.includes(result) else None
+            save_analysis_result(self.analysis, result, plot)
         except Exception as error:
             self.fail(error, report)
         else:
@@ -151,11 +168,11 @@ class _WindowChunk:
     is_last: bool
 
 
-def _score_chunks(loaded, inference_params, chunks: list[_WindowChunk], generate_images: bool, report):
+def _score_chunks(loaded, inference_params, chunks: list[_WindowChunk], images: _ImageSelection, report):
     windows = [window for chunk in chunks for window in chunk.windows]
     try:
         scores, reconstructions = predict_windows(
-            loaded, windows, inference_params, reconstruct=generate_images,
+            loaded, windows, inference_params, reconstruct=images.enabled,
         )
     except Exception as error:
         if len(chunks) == 1:
@@ -173,13 +190,13 @@ def _score_chunks(loaded, inference_params, chunks: list[_WindowChunk], generate
                 chunk.task.fail(error, report)
             else:
                 if chunk.is_last:
-                    chunk.task.finish(report)
+                    chunk.task.finish(report, images)
             start = end
         return
 
     # Isolate failures before recording scores and release the failed call's traceback.
     for chunk in chunks:
-        _score_chunks(loaded, inference_params, [chunk], generate_images, report)
+        _score_chunks(loaded, inference_params, [chunk], images, report)
 
 
 def _begin_task(index, item, report) -> _SectionTask | None:
@@ -199,7 +216,7 @@ def _begin_task(index, item, report) -> _SectionTask | None:
     return None
 
 
-def _execute_group(group, model_cache: ModelCache, signal_data: SignalData, generate_images: bool, report):
+def _execute_group(group, model_cache: ModelCache, signal_data: SignalData, images: _ImageSelection, report):
     """Fill model calls across serials, retaining at most one incomplete input group."""
     chunks: list[_WindowChunk] = []
     buffered_windows = 0
@@ -210,7 +227,7 @@ def _execute_group(group, model_cache: ModelCache, signal_data: SignalData, gene
         nonlocal buffered_windows
         if chunks:
             inference_params = chunks[0].task.prepared.config.inference_params
-            _score_chunks(buffered_model, inference_params, chunks, generate_images, report)
+            _score_chunks(buffered_model, inference_params, chunks, images, report)
             chunks.clear()
             buffered_windows = 0
 
@@ -223,7 +240,7 @@ def _execute_group(group, model_cache: ModelCache, signal_data: SignalData, gene
             prepared = task.prepared
             config = prepared.config
             try:
-                if generate_images:
+                if images.enabled:
                     prepared.enable_plot()
                 windows = prepared.iter_windows(signal_data)
                 first = next(windows)
@@ -239,7 +256,7 @@ def _execute_group(group, model_cache: ModelCache, signal_data: SignalData, gene
                     capacity = config.batch_size - buffered_windows
                     section_windows = list(islice(windows, capacity))
                     if not section_windows:
-                        task.finish(report)
+                        task.finish(report, images)
                         break
                     is_last = len(section_windows) < capacity
                     chunks.append(_WindowChunk(task, section_windows, is_last))
@@ -259,6 +276,7 @@ def run_batch_analysis(
     model_cache: ModelCache = shared_model_cache,
     on_progress: Callable[[int, int], None] | None = None,
     generate_images: bool = False,
+    generate_normal_images: bool = False,
 ) -> BatchAnalysisResult:
     """Analyze one test definition, or all tests, across every serial in a batch.
 
@@ -279,7 +297,8 @@ def run_batch_analysis(
     batch = MeasurementBatch.objects.get(pk=batch_id)
     items = _plan(batch, test_id)
     return execute_batch_plan(batch.pk, items, max_workers=max_workers, model_cache=model_cache,
-                              on_progress=on_progress, generate_images=generate_images)
+                              on_progress=on_progress, generate_images=generate_images,
+                              generate_normal_images=generate_normal_images)
 
 
 def execute_batch_plan(
@@ -288,6 +307,7 @@ def execute_batch_plan(
     on_progress: Callable[[int, int], None] | None = None,
     on_item_finished: Callable[[BatchAnalysisItem], None] | None = None,
     generate_images: bool = False,
+    generate_normal_images: bool = False,
 ) -> BatchAnalysisResult:
     """Execute an already planned batch; persistence callbacks must succeed."""
     groups = defaultdict(list)
@@ -310,6 +330,7 @@ def execute_batch_plan(
     worker_count = min(max_workers, len(groups))
     if worker_count == 0:
         return BatchAnalysisResult(batch_id, tuple(items))
+    images = _ImageSelection(anomalous=generate_images, normal=generate_normal_images)
     with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="batch-analysis") as executor:
         loading = executor.submit(_load_signal_data, items)
         while not wait([loading], timeout=5)[0]:
@@ -320,7 +341,7 @@ def execute_batch_plan(
 
         def submit_group(group):
             future = executor.submit(
-                _execute_group, group, model_cache, signal_data, generate_images,
+                _execute_group, group, model_cache, signal_data, images,
                 lambda index, item: events.put((index, item)),
             )
             future.add_done_callback(events.put)
