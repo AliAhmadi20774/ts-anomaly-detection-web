@@ -1,18 +1,24 @@
-"""Run a batch's stored measurements concurrently with shared model weights."""
+"""Score windows from multiple serials with shared model weights."""
 
 from collections import defaultdict
 from collections.abc import Callable
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
+from itertools import chain, islice
 import logging
+from queue import Empty, SimpleQueue
 from typing import Literal
 from uuid import UUID
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import close_old_connections, connections, transaction
 
-from algorithms.models import BatchAnalysisTask, SectionModelConfig, SectionModelInput
-from algorithms.services.inference import AnalysisExecutionError, run_analysis
+from algorithms.models import AnalysisRun, BatchAnalysisTask, SectionModelConfig, SectionModelInput
+from algorithms.preprocessing.windowing import SampleWindow
+from algorithms.services.inference import (
+    PreparedSection, begin_analysis, load_reconstruction_model, predict_windows,
+    save_analysis_failure, save_analysis_result,
+)
 from algorithms.services.model_cache import ModelCache, model_cache as shared_model_cache
 from algorithms.services.signal_data import SignalData
 from devices.models import DeviceRun, MeasurementBatch, TestDefinition, TestRun
@@ -113,29 +119,137 @@ def _load_signal_data(items: list[BatchAnalysisItem]) -> SignalData:
         connections.close_all()
 
 
-def _execute(item: BatchAnalysisItem, model_cache: ModelCache, signal_data: SignalData, generate_images: bool) -> BatchAnalysisItem:
-    """Own thread-local DB connections; reuse the batch's measured samples."""
+@dataclass(slots=True)
+class _SectionTask:
+    index: int
+    item: BatchAnalysisItem
+    analysis: AnalysisRun
+    prepared: PreparedSection
+    failed: bool = False
+
+    def fail(self, error, report):
+        self.failed = True
+        save_analysis_failure(self.analysis, error)
+        report(self.index, replace(
+            self.item, analysis_run_id=self.analysis.pk, status="failed", error_message="Analysis execution failed.",
+        ))
+
+    def finish(self, report):
+        try:
+            result = self.prepared.result()
+            save_analysis_result(self.analysis, result, self.prepared.plot)
+        except Exception as error:
+            self.fail(error, report)
+        else:
+            report(self.index, replace(self.item, analysis_run_id=self.analysis.pk, status="succeeded"))
+
+
+@dataclass(slots=True)
+class _WindowChunk:
+    task: _SectionTask
+    windows: list[SampleWindow]
+    is_last: bool
+
+
+def _score_chunks(loaded, inference_params, chunks: list[_WindowChunk], generate_images: bool, report):
+    windows = [window for chunk in chunks for window in chunk.windows]
     try:
-        close_old_connections()
-        if item.batch_task_id is not None:
-            claimed = BatchAnalysisTask.objects.filter(
-                pk=item.batch_task_id, status="pending", job__status="running",
-            ).update(status="running")
-            if not claimed:
-                return replace(item, status="failed", error_message="This batch task is no longer active.")
-        analysis = run_analysis(
-            item.test_run_id, item.config_id, model_cache=model_cache,
-            batch_task_id=item.batch_task_id, signal_data=signal_data,
-            generate_image=generate_images,
+        scores, reconstructions = predict_windows(
+            loaded, windows, inference_params, reconstruct=generate_images,
         )
-        return replace(item, analysis_run_id=analysis.pk, status="succeeded")
-    except AnalysisExecutionError as error:
-        return replace(item, analysis_run_id=error.analysis_run_id, status="failed", error_message="Analysis execution failed.")
+    except Exception as error:
+        if len(chunks) == 1:
+            chunks[0].task.fail(error, report)
+            return
+    else:
+        start = 0
+        for chunk in chunks:
+            end = start + len(chunk.windows)
+            try:
+                chunk.task.prepared.record(
+                    chunk.windows, scores[start:end], reconstructions[start:end] if reconstructions is not None else None,
+                )
+            except Exception as error:
+                chunk.task.fail(error, report)
+            else:
+                if chunk.is_last:
+                    chunk.task.finish(report)
+            start = end
+        return
+
+    # Isolate failures before recording scores and release the failed call's traceback.
+    for chunk in chunks:
+        _score_chunks(loaded, inference_params, [chunk], generate_images, report)
+
+
+def _begin_task(index, item, report) -> _SectionTask | None:
+    try:
+        if item.batch_task_id is not None and not BatchAnalysisTask.objects.filter(
+            pk=item.batch_task_id, status="pending", job__status="running",
+        ).update(status="running"):
+            report(index, replace(item, status="failed", error_message="This batch task is no longer active."))
+            return None
+        analysis, prepared = begin_analysis(item.test_run_id, item.config_id, batch_task_id=item.batch_task_id)
+        return _SectionTask(index, item, analysis, prepared)
     except (ValidationError, ObjectDoesNotExist):
-        return replace(item, status="failed", error_message="The selected test or configuration is unavailable or invalid.")
+        report(index, replace(item, status="failed", error_message="The selected test or configuration is unavailable or invalid."))
     except Exception:
         logger.exception("Batch analysis failed for test run %s and configuration %s.", item.test_run_id, item.config_id)
-        return replace(item, status="failed", error_message="Analysis could not be started.")
+        report(index, replace(item, status="failed", error_message="Analysis could not be started."))
+    return None
+
+
+def _execute_group(group, model_cache: ModelCache, signal_data: SignalData, generate_images: bool, report):
+    """Fill model calls across serials, retaining at most one incomplete input group."""
+    chunks: list[_WindowChunk] = []
+    buffered_windows = 0
+    buffered_model = None
+    buffered_settings = None
+
+    def flush():
+        nonlocal buffered_windows
+        if chunks:
+            inference_params = chunks[0].task.prepared.config.inference_params
+            _score_chunks(buffered_model, inference_params, chunks, generate_images, report)
+            chunks.clear()
+            buffered_windows = 0
+
+    try:
+        close_old_connections()
+        for index, item in group:
+            task = _begin_task(index, item, report)
+            if task is None:
+                continue
+            prepared = task.prepared
+            config = prepared.config
+            try:
+                if generate_images:
+                    prepared.enable_plot()
+                windows = prepared.iter_windows(signal_data)
+                first = next(windows)
+                windows = chain((first,), windows)
+                loaded = load_reconstruction_model(config.model_version, model_cache)
+                # Use the actual snapshots in case settings are edited mid-job.
+                shape = (len(first.values), len(first.values[0]))
+                settings = (config.inference_params, config.batch_size, shape)
+                if loaded is not buffered_model or settings != buffered_settings:
+                    flush()
+                    buffered_model, buffered_settings = loaded, settings
+                while not task.failed:
+                    capacity = config.batch_size - buffered_windows
+                    section_windows = list(islice(windows, capacity))
+                    if not section_windows:
+                        task.finish(report)
+                        break
+                    is_last = len(section_windows) < capacity
+                    chunks.append(_WindowChunk(task, section_windows, is_last))
+                    buffered_windows += len(section_windows)
+                    if is_last:
+                        break
+                    flush()
+            except Exception as error:
+                task.fail(error, report)
+        flush()
     finally:
         connections.close_all()
 
@@ -148,13 +262,9 @@ def run_batch_analysis(
 ) -> BatchAnalysisResult:
     """Analyze one test definition, or all tests, across every serial in a batch.
 
-    Every named section configuration is included. Work and queued futures are
-    bounded by max_workers. Required signals are read once before any section;
-    workers share that immutable snapshot, overlapping preprocessing and result
-    writes; each model's predict calls are synchronized and still process window
-    batches on its selected device. Threads share one cache, without duplicating
-    GPU models in separate processes. Python-only preprocessing is subject to
-    the GIL; this executor does not promise parallel Python bytecode execution.
+    Every named section configuration is included. Workers process configuration
+    groups using shared signals and model weights. Each model call can contain
+    windows from multiple serials in the same configuration group.
 
     Each successful/failed inference keeps the existing AnalysisRun history.
     Missing tests and unconfigured tests are explicit skips, never healthy results.
@@ -180,18 +290,24 @@ def execute_batch_plan(
     generate_images: bool = False,
 ) -> BatchAnalysisResult:
     """Execute an already planned batch; persistence callbacks must succeed."""
-    jobs = iter((index, item) for index, item in enumerate(items) if item.status == "pending")
-    completed = sum(item.status != "pending" for item in items)
+    groups = defaultdict(list)
+    completed = 0
+    for index, item in enumerate(items):
+        if item.status == "pending":
+            groups[item.config_id].append((index, item))
+        else:
+            completed += 1
+    total = len(items)
 
     def progress():
         if on_progress is not None:
             try:
-                on_progress(completed, len(items))
+                on_progress(completed, total)
             except Exception:
                 logger.exception("Batch analysis progress callback failed.")
 
     progress()
-    worker_count = min(max_workers, len(items) - completed)
+    worker_count = min(max_workers, len(groups))
     if worker_count == 0:
         return BatchAnalysisResult(batch_id, tuple(items))
     with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="batch-analysis") as executor:
@@ -199,26 +315,37 @@ def execute_batch_plan(
         while not wait([loading], timeout=5)[0]:
             progress()  # Loading large batches must also keep the job lease alive.
         signal_data = loading.result()
-        pending = {}
+        events = SimpleQueue()
+        jobs = iter(groups.values())
 
-        def submit_next():
-            job = next(jobs, None)
-            if job is not None:
-                index, item = job
-                pending[executor.submit(_execute, item, model_cache, signal_data, generate_images)] = index
+        def submit_group(group):
+            future = executor.submit(
+                _execute_group, group, model_cache, signal_data, generate_images,
+                lambda index, item: events.put((index, item)),
+            )
+            future.add_done_callback(events.put)
 
-        for _ in range(worker_count):
-            submit_next()
-        while pending:
-            finished, _ = wait(pending, timeout=5, return_when=FIRST_COMPLETED)
-            if not finished:
+        for group in islice(jobs, worker_count):
+            submit_group(group)
+        active_groups = worker_count
+        while active_groups:
+            try:
+                event = events.get(timeout=5)
+            except Empty:
                 progress()  # Keep a durable job's lease alive during long inference.
-            for future in finished:
-                index = pending.pop(future)
-                items[index] = future.result()
-                if on_item_finished is not None:
-                    on_item_finished(items[index])
-                completed += 1
-                progress()
-                submit_next()
+                continue
+            if isinstance(event, Future):
+                event.result()
+                group = next(jobs, None)
+                if group is None:
+                    active_groups -= 1
+                else:
+                    submit_group(group)
+                continue
+            index, item = event
+            items[index] = item
+            if on_item_finished is not None:
+                on_item_finished(item)
+            completed += 1
+            progress()
     return BatchAnalysisResult(batch_id, tuple(items))

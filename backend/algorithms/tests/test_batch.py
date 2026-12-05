@@ -163,6 +163,23 @@ class BatchAnalysisTests(TransactionTestCase):
             self.assertEqual(analysis.status, item.status)
             self.assertEqual(analysis.windows.count(), 0 if item.status == "failed" else 3)
 
+    def test_mixed_model_failure_isolates_the_serial_with_bad_input(self):
+        SignalTrace.objects.filter(test_run=self.runs[1]).update(samples=[5, 6, 7, 8])
+
+        def reject_second_serial(data, **params):
+            if any(window[0][0] >= 5 for window in data):
+                raise ValueError("Unsupported model input.")
+            return self.predict(data, **params)
+
+        self.runtime.predict = reject_second_serial
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime):
+            result = self.execute(test_id=self.definition.pk)
+        self.assertEqual([item.status for item in result.items], ["succeeded", "succeeded", "failed", "failed"])
+        for item in result.items:
+            analysis = AnalysisRun.objects.get(pk=item.analysis_run_id)
+            self.assertEqual(analysis.status, item.status)
+            self.assertEqual(analysis.windows.count(), 3 if item.status == "succeeded" else 0)
+
     def test_invalid_configuration_is_reported_without_stopping_valid_sections(self):
         self.configs[1].inputs.all().delete()
         with patch("algorithms.services.inference.load_model", return_value=self.runtime):

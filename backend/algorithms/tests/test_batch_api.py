@@ -95,22 +95,35 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.reader = get_user_model().objects.get(pk=self.reader.pk)
         self.client.force_authenticate(self.reader)
 
-    def test_post_only_queues_then_worker_persists_linked_results_and_progress(self):
+    @override_settings(ANALYSIS_BATCH_WORKERS=1)
+    def test_post_only_queues_then_worker_batches_serials_and_persists_linked_results(self):
+        SignalTrace.objects.filter(test_run=self.runs[1]).update(samples=[5, 6, 7, 8])
+        self.config.batch_size = 4
+        self.config.save(update_fields=["batch_size"])
         with patch("algorithms.services.inference.load_model") as load:
             job = self.create_job()
         load.assert_not_called()
         self.assertEqual(AnalysisRun.objects.count(), 0)
         self.assertEqual(job.items.count(), 4)
         self.assertFalse(job.generate_images)
-        with patch("algorithms.batch.images.save_analysis_image") as render:
+        with patch("algorithms.batch.images.save_analysis_image") as render, patch.object(
+            self.runtime, "predict", wraps=self.predict,
+        ) as predict:
             self.execute().assert_called_once()
         render.assert_not_called()
+        self.assertEqual(
+            [[window[0][0] for window in call.args[0]] for call in predict.call_args_list],
+            [[1, 2, 3, 5], [6, 7]],
+        )
         detail = self.client.get(reverse("batch-analysis-run-detail", args=[job.pk]))
         self.assertEqual((detail.data["status"], detail.data["completed_count"], detail.data["total_count"]), ("completed", 4, 4))
         self.assertEqual((detail.data["failed_count"], detail.data["skipped_count"]), (0, 2))
         self.assertEqual(AnalysisRun.objects.count(), 2)
         self.assertTrue(all(run.batch_task_id for run in AnalysisRun.objects.all()))
         self.assertEqual(WindowResult.objects.count(), 6)
+        for run, expected in zip(self.runs, ([2.5, 6.5, 12.5], [30.5, 42.5, 56.5]), strict=True):
+            analysis = AnalysisRun.objects.get(test_run=run)
+            self.assertEqual(list(analysis.windows.values_list("score", flat=True)), expected)
         self.assertIn("no-store", detail["Cache-Control"])
 
     def image_job(self):

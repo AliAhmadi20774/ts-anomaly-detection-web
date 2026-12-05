@@ -347,29 +347,31 @@ result = run_batch_analysis(batch_id, max_workers=4)
 result = run_batch_analysis(batch_id, test_id=test_definition_id, max_workers=8)
 ```
 
-`max_workers` is a configurable concurrency limit, not a measured optimal value.
-The executor bounds both active work and submitted futures. Before processing
-sections, `services/signal_data.py` loads the union of required test/signal pairs in one
-database query. Every section/model shares those immutable raw samples. Unselected
+`max_workers` limits how many section configuration groups run concurrently.
+Before processing sections, `services/signal_data.py` loads the union of required
+test/signal pairs in one database query. Every section/model shares those
+immutable raw samples. Unselected
 tests/signals are not loaded, and a later batch execution reads fresh measurements.
 The snapshot is released when execution ends; it is not a process-global cache.
 Loading also refreshes the job heartbeat. Missing or invalid samples fail the
 affected analyses without being padded or substituted.
 
-This matches legacy's load-before-sections flow. The storage source is now
-PostgreSQL instead of DAT files; legacy's cross-serial window grouping is not
-implemented here. Threads overlap preprocessing and result writes. Python-only preprocessing still
-has the GIL; this implementation does not distribute Python computation across
-CPU processes. Inference continues to use each configuration's window batch size
-and the runtime's selected CPU/CUDA device. No precision or scoring rules change.
+Each group prepares windows separately for each test run, then fills model calls
+with windows from multiple serials up to the configuration's `batch_size`.
+A final partial group is scored too. Each score and optional reconstruction is
+routed back to its own analysis before applying that analysis's thresholds.
+In-flight windows share the model revision, inference parameters and input
+shape. A failed mixed call is retried by its contributing analysis so one
+failure can be isolated. The same path runs on CPU and CUDA.
 
 Models are loaded once per metadata revision into a process-local cache and reused
 across serials, sections and repeated batches. First loads are synchronized.
 Calls to the same model are protected by a per-model lock, including score transfer
 back to CPU, so runtimes with mutable inference state remain safe. That lock does
 not cover data preparation or database writes. Different loaded models have separate
-locks. This step does not merge windows from separate analyses into larger GPU
-batches or introduce concurrent CUDA streams.
+locks. A worker can fill cross-serial model calls even when it is the only
+worker. With multiple workers, preprocessing and result writes can overlap
+across configuration groups. Python-only preprocessing remains subject to the GIL.
 
 `run_analysis` uses this cache too; `analyze_test` and weight checks remain uncached.
 Architecture, input specification or weights-reference changes select a new cache
@@ -447,8 +449,9 @@ classified normal. No editable model settings or private file paths are exposed.
 One embedded coordinator starts with each ASGI/WSGI application process. It claims
 queued requests using PostgreSQL row locks with `skip_locked`, then uses the shared
 parallel executor/model cache. No external broker is required. Set the application
-setting/environment variable `ANALYSIS_BATCH_WORKERS` to control per-batch workers
-(default 4). Multiple web processes each have a coordinator and model cache; they
+setting/environment variable `ANALYSIS_BATCH_WORKERS` to control the number of
+concurrent configuration groups per batch (default 1). Multiple web processes
+each have a coordinator and model cache; they
 can run different batches concurrently. The cache is not shared across processes.
 
 The full plan commits before execution. A partial unique constraint and a batch

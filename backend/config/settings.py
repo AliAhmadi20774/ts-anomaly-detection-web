@@ -106,5 +106,5 @@ STATIC_URL = "/static/"
 # Private model files are accessed through backend services, not public media URLs.
 MEDIA_ROOT = os.environ.get("DJANGO_MEDIA_ROOT", str(Path(__file__).resolve().parent.parent / "models"))
 
-# One coordinator per web process; this bounds parallel analyses inside a batch.
+# One coordinator per web process; this bounds concurrent section configuration groups.
 ANALYSIS_BATCH_WORKERS = int(os.environ.get("ANALYSIS_BATCH_WORKERS", "1"))
