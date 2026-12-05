@@ -1,6 +1,6 @@
 # Current-format DAT samples
 
-`multi_signal_current.dat` is a synthetic, gzip-compressed Protocol Buffers file for the web DAT preview. It contains one `device1` device (`SN-MULTI-001`) with `test1` and `test2`. Each test has four sensor signals of 22,528 aligned samples:
+The single-file generator writes `multi_signal_current.dat`, a synthetic, gzip-compressed Protocol Buffers file for the web DAT preview. It contains one `device1` device (`SN-MULTI-001`) with `test1` and `test2`. Each test has four sensor signals of 22,528 aligned samples:
 
 | Test | Signal | Unit | Synthetic value | Shape |
 | --- | --- | --- | --- | --- |
@@ -15,7 +15,7 @@
 
 The step starts at sample 5,632, the sine period is 128 samples, and the delay is 1,024 samples in the reference file. The delayed waveform component has a zero prefix; any sensor baseline remains present. Names encode the measured quantity and unit because the current DAT format has no separate sensor or unit field. These sensor assignments are illustrative, not real hardware metadata. Each test also has an operator, a date, and a valid flat result table with 12 columns and 20 rows. Each of the four signals has one full-signal summary and four consecutive window summaries. The waveforms are examples, not labeled anomaly ground truth.
 
-The `batch/` directory contains six additional, distinct files. Every file has one device, `test1` and `test2`, and the same eight sensor names by test, so one set of definitions can match the whole batch. Each file uses a different serial number.
+The batch generator writes six additional, distinct files under `files/batch/`. Every file has one device, `test1` and `test2`, and the same eight sensor names by test, so one set of definitions can match the whole batch. Each file uses a different serial number.
 
 | File | Delay (samples) | Sine period (samples) | Step level | Sine amplitude |
 | --- | ---: | ---: | ---: | ---: |

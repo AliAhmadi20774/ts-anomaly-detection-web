@@ -68,10 +68,9 @@ directory are immediately visible inside the container.
 
 Model binaries are ignored by Git; this README, `.gitignore` and the Compose
 mapping are versioned. A fresh clone needs its trained weights copied here
-before model files can be used. The registered legacy LSTM file is currently
-`device1/lstm_ae/v1/weights.bin`.
-It was copied from `legacy/checkpoints/device1/lstm_ae_epoch_1` and compared
-byte-for-byte with the previously registered Docker file before switching mounts.
+before model files can be used. The pump demo setup registers its checkpoints
+under `pump-factory-lot/lstm_ae/v<version>/weights.bin`. Legacy source checkpoints
+remain in the separate `legacy/` directory.
 
 The previous Docker named volume `ts-anomaly-detection-web_model_artifacts` is
 retained as a backup from before this mapping; the backend now uses this folder.
