@@ -1,4 +1,5 @@
 import { apiRequest } from './client';
+import type { Page } from './definitions';
 
 export interface FlatResultData {
   columns: string[];
@@ -25,9 +26,17 @@ export interface SignalTraceData {
   samples: number[];
 }
 
+interface TestRunReference {
+  id: string;
+  device_serial_number: string;
+  sample_rate_hz: number;
+}
+
 export const testRuns = {
+  list: (test: string, signal?: AbortSignal) =>
+    apiRequest<Page<TestRunReference>>('/test-runs/', { params: { test, page_size: 1 }, signal }),
   detail: (id: string, signal?: AbortSignal) => apiRequest<TestRunDetail>(`/test-runs/${id}/`, { signal }),
-  signals: (id: string) => apiRequest<SignalTraceSummary[]>(`/test-runs/${id}/signals/`),
-  signalSamples: (runId: string, signalId: string) =>
-    apiRequest<SignalTraceData>(`/test-runs/${runId}/signals/${signalId}/`),
+  signals: (id: string, signal?: AbortSignal) => apiRequest<SignalTraceSummary[]>(`/test-runs/${id}/signals/`, { signal }),
+  signalSamples: (runId: string, signalId: string, signal?: AbortSignal) =>
+    apiRequest<SignalTraceData>(`/test-runs/${runId}/signals/${signalId}/`, { signal }),
 };

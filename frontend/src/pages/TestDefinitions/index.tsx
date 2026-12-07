@@ -6,12 +6,14 @@ import { Alert, App, Button, Popconfirm, Space } from 'antd';
 import { useRef, useState } from 'react';
 import { hasPermission } from '@/services/auth';
 import { type TestDefinition, type TestDefinitionInput, testDefinitions, deviceOptions } from '@/services/definitions';
+import SectionsDrawer from './SectionsDrawer';
 
 export default function TestDefinitionsPage() {
   const { initialState } = useModel('@@initialState');
   const { message } = App.useApp();
   const actionRef = useRef<ActionType | undefined>(undefined);
   const [editing, setEditing] = useState<TestDefinition>();
+  const [sectionTest, setSectionTest] = useState<TestDefinition>();
   const [open, setOpen] = useState(false);
   const [loadError, setLoadError] = useState<string>();
   const user = initialState?.currentUser;
@@ -19,6 +21,7 @@ export default function TestDefinitionsPage() {
   const canAdd = hasPermission(user, 'devices.add_testdefinition') && canViewParents;
   const canChange = hasPermission(user, 'devices.change_testdefinition');
   const canDelete = hasPermission(user, 'devices.delete_testdefinition');
+  const canViewSections = hasPermission(user, 'algorithms.view_testsection');
 
   const remove = async (record: TestDefinition) => {
     try {
@@ -40,10 +43,11 @@ export default function TestDefinitionsPage() {
     },
     { title: 'Sample rate (Hz)', dataIndex: 'sample_rate_hz', search: false },
     {
-      title: 'Actions', valueType: 'option', width: 160,
-      hideInTable: !canChange && !canDelete,
+      title: 'Actions', valueType: 'option', width: 220,
+      hideInTable: !canChange && !canDelete && !canViewSections,
       render: (_, record) => (
         <Space>
+          {canViewSections && <Button type="link" size="small" onClick={() => setSectionTest(record)}>Sections</Button>}
           {canChange && <Button type="link" size="small" onClick={() => {
             setEditing(record); setOpen(true);
           }}>Edit</Button>}
@@ -120,6 +124,7 @@ export default function TestDefinitionsPage() {
           ]}
         />
       </ModalForm>}
+      {sectionTest && <SectionsDrawer test={sectionTest} user={user} onClose={() => setSectionTest(undefined)} />}
     </PageContainer>
   );
 }
