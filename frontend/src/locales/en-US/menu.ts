@@ -3,6 +3,7 @@ export default {
   'menu.device-types': 'Device types',
   'menu.test-definitions': 'Test definitions',
   'menu.signal-definitions': 'Signal definitions',
+  'menu.models': 'Models',
   'menu.serial-batches': 'Serial batches',
   'menu.batch-serial-report': 'Serial report',
   'menu.batch-analysis': 'Batch analysis',

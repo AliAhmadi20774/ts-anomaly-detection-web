@@ -14,6 +14,10 @@ export default [
     component: './SignalDefinitions', access: 'canViewSignalDefinitions',
   },
   {
+    path: '/models', name: 'models', icon: 'deploymentUnit',
+    component: './ModelManagement', access: 'canViewModels',
+  },
+  {
     path: '/serial-batches', name: 'serial-batches', icon: 'database',
     component: './SerialBatches', access: 'canViewSerialBatches',
   },

@@ -11,6 +11,10 @@ const backendProxy = {
     // A batch stores all signal samples before returning its result.
     proxyTimeout: 120_000,
   },
+  '/backend/api/managed-models/': {
+    ...backendOptions,
+    proxyTimeout: 120_000,
+  },
   '/backend/': {
     ...backendOptions,
     proxyTimeout: 5000,
