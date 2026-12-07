@@ -4,8 +4,12 @@ from tempfile import SpooledTemporaryFile
 from django.core.exceptions import ValidationError
 from django.core.files import File
 from django.db import transaction
+from django.utils import timezone
 
 from algorithms.models import ModelArtifact, ModelVersion
+from algorithms.runtimes.registry import validate_checkpoint
+from algorithms.services.loading import validate_registered_checkpoint
+from algorithms.services.model_versions import validate_version_setup
 
 
 def _ensure_file(artifact, snapshot, *, allow_create):
@@ -25,8 +29,23 @@ def _ensure_file(artifact, snapshot, *, allow_create):
     artifact.file.name = storage.save(artifact.file.name, File(snapshot))
 
 
-def register_weights(model_version_id, source: File, *, device_folder: str | None = None) -> ModelArtifact:
-    """Copy weights without hashing, deserializing or executing the checkpoint.
+@transaction.atomic
+def validate_existing_weights(model_version_id) -> ModelVersion:
+    """Check the stored file in place and mark the version ready on success."""
+    version = ModelVersion.objects.select_related("algorithm", "weights").select_for_update(of=("self",)).get(
+        pk=model_version_id,
+    )
+    validate_version_setup(version)
+    validate_registered_checkpoint(version)
+    if version.weights_validated_at is None:
+        version.weights_validated_at = timezone.now()
+        version.save(update_fields=["weights_validated_at"])
+    return version
+
+
+def register_weights(model_version_id, source: File, *, device_folder: str | None = None,
+                     validate: bool = False) -> ModelArtifact:
+    """Register private weights, optionally validating them before attachment.
 
     Device folders organize storage without a device relationship in the database.
     An existing file is compared directly on retries; weights cannot be replaced.
@@ -44,7 +63,18 @@ def register_weights(model_version_id, source: File, *, device_folder: str | Non
             raise ValidationError("The model file is empty.")
         with transaction.atomic():
             version = ModelVersion.objects.select_for_update().get(pk=model_version_id)
-            version.full_clean()
+            if validate:
+                validate_version_setup(version)
+                snapshot.seek(0)
+                try:
+                    validate_checkpoint(
+                        version.algorithm.key, snapshot, architecture_params=version.architecture_params,
+                        input_spec=version.input_spec,
+                    )
+                except ValueError as error:
+                    raise ValidationError({"file": str(error)}) from error
+            else:
+                version.full_clean()
             destination = (
                 f"{device_folder}/{version.algorithm.key}/v{version.version}/weights.bin"
                 if device_folder is not None else None
@@ -68,5 +98,9 @@ def register_weights(model_version_id, source: File, *, device_folder: str | Non
                 artifact.full_clean()
                 artifact.save()
                 version.weights = artifact
-                version.save(update_fields=["weights"])
+                if not validate:
+                    version.save(update_fields=["weights"])
+            if validate and version.weights_validated_at is None:
+                version.weights_validated_at = timezone.now()
+                version.save(update_fields=["weights", "weights_validated_at"])
             return artifact

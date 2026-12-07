@@ -43,6 +43,18 @@ def validate_input_spec(value: dict) -> None:
             raise ValueError("Sample rate must be a finite number greater than zero.")
 
 
+def validate_lstm_architecture(params: dict) -> None:
+    validate_json_object(params)
+    if set(params) != {"hidden_size", "num_layers", "dropout"}:
+        raise ValueError("LSTM architecture requires exactly hidden_size, num_layers and dropout.")
+    for name in ("hidden_size", "num_layers"):
+        if type(params[name]) is not int or params[name] < 1:
+            raise ValueError(f"{name} must be a positive integer.")
+    dropout = params["dropout"]
+    if type(dropout) not in (int, float) or not 0 <= dropout <= 1:
+        raise ValueError("dropout must be a finite number between zero and one.")
+
+
 def validate_preprocessing(value: dict | None) -> None:
     """Validate schema-1 steps; None remains valid for unconfigured metadata."""
     if value is None:

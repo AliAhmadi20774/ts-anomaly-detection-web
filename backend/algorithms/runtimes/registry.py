@@ -1,7 +1,28 @@
 """Choose the loading function for each supported algorithm."""
 
 from algorithms.runtimes.contracts import ModelLoader
-from algorithms.specifications import validate_json_object
+from algorithms.specifications import validate_json_object, validate_lstm_architecture
+
+
+CONFIGURABLE_ALGORITHMS = ("lstm_ae",)
+
+
+def validate_architecture(algorithm_key: str, params: dict) -> None:
+    match algorithm_key:
+        case "lstm_ae":
+            validate_lstm_architecture(params)
+        case _:
+            raise ValueError(f"No architecture validator is available for algorithm '{algorithm_key}'.")
+
+
+def validate_checkpoint(algorithm_key, source, *, architecture_params, input_spec):
+    match algorithm_key:
+        case "lstm_ae":
+            from algorithms.runtimes.lstm_ae import read_lstm_checkpoint
+
+            read_lstm_checkpoint(source, architecture_params=architecture_params, input_spec=input_spec)
+        case _:
+            raise ValueError(f"No checkpoint validator is available for algorithm '{algorithm_key}'.")
 
 
 def get_model_loader(algorithm_key: str) -> ModelLoader:

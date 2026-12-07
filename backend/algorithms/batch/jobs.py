@@ -43,7 +43,7 @@ def create_batch_job(batch_id, test_id, user, *, generate_images=False, generate
         active = BatchAnalysisRun.objects.filter(batch=batch, status__in=["queued", "running"]).first()
         if active is not None:
             raise BatchAlreadyRunning(active.pk)
-        plan = _plan(batch, test_id)
+        plan = _plan(batch, test_id, lock_definitions=True)
         test_names = dict(TestDefinition.objects.filter(pk__in={item.test_id for item in plan}).values_list("id", "name"))
         configs = SectionModelConfig.objects.select_related("section").in_bulk({item.config_id for item in plan if item.config_id})
         job = BatchAnalysisRun.objects.create(

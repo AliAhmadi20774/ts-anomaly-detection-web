@@ -79,13 +79,19 @@ class ModelVersion(models.Model):
     weights = models.ForeignKey(
         ModelArtifact, on_delete=models.PROTECT, null=True, blank=True, related_name="model_versions",
     )
+    weights_validated_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         db_table = "model_versions"
         ordering = ["algorithm", "version"]
+        permissions = [("manage_models", "Can register model versions and weights")]
         constraints = [
             models.UniqueConstraint(fields=["algorithm", "version"], name="model_versions_algorithm_version_unique"),
             models.CheckConstraint(condition=models.Q(version__gt=0), name="model_versions_version_positive"),
+            models.CheckConstraint(
+                condition=models.Q(weights_validated_at__isnull=True) | models.Q(weights__isnull=False),
+                name="model_versions_validation_has_weights",
+            ),
             models.CheckConstraint(
                 condition=Exact(
                     models.Func("architecture_params", function="jsonb_typeof", output_field=models.CharField()),

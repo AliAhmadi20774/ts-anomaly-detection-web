@@ -13,7 +13,7 @@ from algorithms.runtimes.torch_inference import (
     reconstruct_batch,
     validate_reconstruction_repeats,
 )
-from algorithms.specifications import validate_input_spec, validate_json_object
+from algorithms.specifications import validate_input_spec, validate_lstm_architecture
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,16 +26,8 @@ class LSTMArchitecture:
 
 
 def _architecture(params: dict) -> LSTMArchitecture:
-    validate_json_object(params)
-    if set(params) != {"hidden_size", "num_layers", "dropout"}:
-        raise ValueError("LSTM architecture requires exactly hidden_size, num_layers and dropout.")
-    for name in ("hidden_size", "num_layers"):
-        if type(params[name]) is not int or params[name] < 1:
-            raise ValueError(f"{name} must be a positive integer.")
-    dropout = params["dropout"]
-    if type(dropout) not in (int, float) or not 0 <= dropout <= 1:
-        raise ValueError("dropout must be a finite number between zero and one.")
-    return LSTMArchitecture(params["hidden_size"], params["num_layers"], float(dropout))
+    validate_lstm_architecture(params)
+    return LSTMArchitecture(params["hidden_size"], params["num_layers"], float(params["dropout"]))
 
 
 class LSTMAutoencoder(nn.Module):
@@ -160,8 +152,8 @@ def _validate_weights(state: dict, architecture: LSTMArchitecture, feature_count
             raise ValueError(f"Weight {name} contains non-finite values.")
 
 
-def load_lstm_ae(source: BinaryIO, *, architecture_params: dict, input_spec: dict) -> LSTMAutoencoder:
-    """Load weights and place the model on an available CUDA GPU or CPU.
+def read_lstm_checkpoint(source: BinaryIO, *, architecture_params: dict, input_spec: dict):
+    """Validate a tensor checkpoint on CPU without building a model.
 
     Accept either a tensor state dictionary or a training checkpoint containing
     model_state_dict. Other training entries are ignored. Deserialization always
@@ -169,7 +161,6 @@ def load_lstm_ae(source: BinaryIO, *, architecture_params: dict, input_spec: dic
     falling back to unrestricted pickle loading.
 
     Metadata, exact keys, shapes, float32 dtypes and finite values must agree.
-    Successful loading returns an evaluation-mode model with gradients disabled.
     Input metadata and source bytes are unchanged. Invalid metadata or checkpoint
     content raises ValueError. The caller owns and closes the stream.
     """
@@ -184,6 +175,14 @@ def load_lstm_ae(source: BinaryIO, *, architecture_params: dict, input_spec: dic
         raise ValueError("Weights file must contain a tensor state dictionary.")
     state = checkpoint.get("model_state_dict", checkpoint)
     _validate_weights(state, architecture, len(features))
+    return architecture, features, state
+
+
+def load_lstm_ae(source: BinaryIO, *, architecture_params: dict, input_spec: dict) -> LSTMAutoencoder:
+    """Load a validated evaluation-mode model on available CUDA or CPU."""
+    architecture, features, state = read_lstm_checkpoint(
+        source, architecture_params=architecture_params, input_spec=input_spec,
+    )
     # Construction initializes temporary parameters. Preserve the caller's CPU
     # RNG state because every parameter will be replaced with trained weights.
     with torch.random.fork_rng(devices=[]):

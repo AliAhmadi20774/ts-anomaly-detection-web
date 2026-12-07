@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 
 from algorithms.models import ModelArtifact, ModelVersion
 from algorithms.runtimes.contracts import ModelRuntime
-from algorithms.runtimes.registry import get_model_loader
+from algorithms.runtimes.registry import get_model_loader, validate_checkpoint
 
 
 def load_model_version(model_version_id) -> ModelRuntime:
@@ -19,6 +19,21 @@ def load_model_version(model_version_id) -> ModelRuntime:
     """
     version = ModelVersion.objects.select_related("algorithm", "weights").get(pk=model_version_id)
     return load_model(version)
+
+
+def validate_registered_checkpoint(version: ModelVersion) -> None:
+    """Check the private checkpoint without building or executing the model."""
+    if version.weights_id is None:
+        raise ValidationError("This model version has no registered weights.")
+    with SpooledTemporaryFile(max_size=16 * 1024 * 1024) as snapshot:
+        _copy_weights_to_snapshot(version.weights, snapshot)
+        try:
+            validate_checkpoint(
+                version.algorithm.key, snapshot,
+                architecture_params=version.architecture_params, input_spec=version.input_spec,
+            )
+        except ValueError as error:
+            raise ValidationError(str(error)) from error
 
 
 def load_model(version: ModelVersion) -> ModelRuntime:

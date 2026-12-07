@@ -60,16 +60,19 @@ class BatchAnalysisResult:
         return sum(item.status in ("missing_test", "unconfigured") for item in self.items)
 
 
-def _plan(batch: MeasurementBatch, test_id: UUID | str | None) -> list[BatchAnalysisItem]:
+def _plan(batch: MeasurementBatch, test_id: UUID | str | None, *, lock_definitions=False) -> list[BatchAnalysisItem]:
     serials = list(DeviceRun.objects.filter(batch=batch).order_by("serial_number", "id"))
     device_types = {serial.device_type_id for serial in serials}
-    definitions = TestDefinition.objects.filter(device_type_id__in=device_types).order_by("name", "id")
+    definitions = TestDefinition.objects.filter(device_type_id__in=device_types)
     if test_id is not None:
         selected = TestDefinition.objects.get(pk=test_id)
         if selected.device_type_id not in device_types:
             raise ValidationError("The selected test does not belong to a device type in this batch.")
         definitions = definitions.filter(pk=selected.pk)
-    definitions = list(definitions)
+    if lock_definitions:
+        definitions = sorted(definitions.select_for_update().order_by("pk"), key=lambda test: (test.name, test.pk))
+    else:
+        definitions = list(definitions.order_by("name", "pk"))
     definition_ids = [test.pk for test in definitions]
     tests_by_device = defaultdict(list)
     for definition in definitions:
