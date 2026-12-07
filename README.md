@@ -21,6 +21,13 @@ The batch-details **Anomaly detection** action opens a full-page workspace for o
 
 Serial details and anomaly reports use one shared signal chart, including mouse navigation, measurements, drawing and PNG screenshots. Standalone analysis execution is currently unavailable; saved section details are accessible from batch results.
 
+In **Test Definitions → Sections**, define each section by its start sample and
+exclusive end sample, and preview the boundaries against the latest recorded test.
+Save a section first, then add one or more model configurations. Each configuration
+selects a ready model version, maps its input features to test signals, and
+sets warning and critical thresholds. Changes are blocked while a batch analysis
+for the test is queued or running.
+
 Development proceeds in small, explained steps, keeping the code simple, readable, and maintainable.
 
 See [backend development](backend/README.md) for test organization and commands.
@@ -29,6 +36,16 @@ The default Docker build uses CPU for development; the
 changing model files or database records.
 
 ## Model files
+
+See the [model guide and implementation roadmap](docs/model-roadmap-fa.md)
+for the current workflow, deployment checklist, and steps for adding algorithms.
+
+In **Models → New model version**, enter the version number, trained LSTM-AE
+architecture, input names in training order, sample rate and preprocessing
+steps. Use **Upload weights** to validate the checkpoint and make the version
+available in Sections. For new settings or weights, create a new version.
+Listing models requires `algorithms.view_modelversion`; registration also
+requires `algorithms.manage_models`.
 
 Trained weights are organized in `backend/models/<device-folder>/<algorithm>/v<version>/weights.bin`.
 Docker Compose mounts `./backend/models` at `/app/models` in the backend,

@@ -25,8 +25,17 @@ remain stable; this organization does not change API URLs or stored records.
 
 `ModelArtifact` stores a private file reference and its size in bytes, without a
 content hash. `ModelVersion.weights` references that artifact. Versions without
-weights remain valid metadata records; registering a file does not run or
-validate the model's neural-network architecture.
+weights remain valid metadata records. The Models page validates the checkpoint
+on CPU using the declared architecture and input count before attaching it. A
+successful check records `weights_validated_at` and makes the version selectable
+in Sections. The checkpoint cannot identify the training feature names or their
+order; enter those and the preprocessing recipe from the training configuration.
+
+Files previously registered by the storage-only command show **Needs validation**.
+Managers can validate the stored checkpoint of a complete legacy version in place
+in Models. Existing Section bindings and saved reports remain usable. New
+bindings require a validated version. The panel does not edit version metadata
+or replace attached weights; create a new version to change either.
 
 Device names organize folders only; there is no device relationship or extra
 device field on model versions. Version numbers remain unique per algorithm.
@@ -771,8 +780,8 @@ Docker Compose bind-mounts the project's `./backend/models` directory at `/app/m
 The host file is `backend/models/device1/lstm_ae/v1/weights.bin` and the container file is
 `/app/models/device1/lstm_ae/v1/weights.bin`. See [the storage walkthrough](../models/README.md).
 Local execution without Docker also uses the backend's `models` directory by
-default; override `DJANGO_MEDIA_ROOT` to choose its storage root. No public media route or model
-API is provided in this step. Back up the database and model folder together.
+default; override `DJANGO_MEDIA_ROOT` to choose its storage root. The model
+management API keeps file paths private. Back up the database and model folder together.
 Migration 0008 updates old `model_weights/` references to this root without
 moving files or adding database relationships.
 
