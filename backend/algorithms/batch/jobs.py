@@ -10,7 +10,6 @@ automatically, because some analyses may already have committed.
 from datetime import timedelta
 import logging
 from threading import Event, Lock, Thread
-from uuid import uuid4
 
 from django.conf import settings
 from django.db import DatabaseError, close_old_connections, connections, transaction
@@ -98,9 +97,8 @@ def process_next_job() -> bool:
             raise ValueError("ANALYSIS_BATCH_WORKERS must be a positive integer.")
         job.status = "running"
         job.started_at = job.heartbeat_at = timezone.now()
-        job.run_token = uuid4()
-        job.save(update_fields=["status", "started_at", "heartbeat_at", "run_token"])
-    owned = BatchAnalysisRun.objects.filter(pk=job.pk, status="running", run_token=job.run_token)
+        job.save(update_fields=["status", "started_at", "heartbeat_at"])
+    running_job = BatchAnalysisRun.objects.filter(pk=job.pk, status="running")
     try:
         items = [BatchAnalysisItem(
             serial_number=item.serial_number, device_run_id=item.device_run_id, test_id=item.test_id,
@@ -108,22 +106,22 @@ def process_next_job() -> bool:
         ) for item in job.items.order_by("position")]
 
         def heartbeat(*_):
-            owned.update(heartbeat_at=timezone.now())
+            running_job.update(heartbeat_at=timezone.now())
 
         def save_item(item):
             BatchAnalysisTask.objects.filter(
-                pk=item.batch_task_id, job__status="running", job__run_token=job.run_token,
+                pk=item.batch_task_id, job_id=job.pk, job__status="running",
             ).update(status=item.status, error_message=item.error_message)
             heartbeat()
 
         execute_batch_plan(job.batch_id, items, max_workers=workers, on_progress=heartbeat,
                            on_item_finished=save_item, generate_images=job.generate_images,
                            generate_normal_images=job.generate_normal_images)
-        owned.update(status="completed", finished_at=timezone.now(), heartbeat_at=timezone.now())
+        running_job.update(status="completed", finished_at=timezone.now(), heartbeat_at=timezone.now())
     except Exception:
         logger.exception("Batch analysis job %s failed.", job.pk)
         with transaction.atomic():
-            if owned.update(status="failed", finished_at=timezone.now()):
+            if running_job.update(status="failed", finished_at=timezone.now()):
                 _finish_abandoned_items([job.pk])
     return True
 

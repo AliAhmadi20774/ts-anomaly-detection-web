@@ -273,7 +273,6 @@ class BatchAnalysisRun(models.Model):
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
     heartbeat_at = models.DateTimeField(null=True, blank=True)
-    run_token = models.UUIDField(null=True, blank=True, editable=False)
 
     class Meta:
         db_table = "batch_analysis_runs"
