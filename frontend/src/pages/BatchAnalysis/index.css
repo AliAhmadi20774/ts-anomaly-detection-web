@@ -28,9 +28,19 @@
   border: 1px solid #e6ebf2;
   border-radius: 12px;
 }
-.batch-analysis-page .batch-analysis-run-controls { max-width: 780px; flex-wrap: wrap; }
+.batch-analysis-page .batch-analysis-run-controls { flex-wrap: wrap; }
+.batch-analysis-test-controls, .batch-analysis-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.batch-analysis-test-controls:has(> .analysis-selector) { flex: 1 1 min(340px, 100%); }
+.batch-analysis-test-controls > .analysis-selector { flex-basis: min(230px, 100%); }
 .batch-analysis-run-controls .ant-checkbox-wrapper { white-space: nowrap; }
-.batch-analysis-page .analysis-history-controls { max-width: 840px; }
+.batch-analysis-page .analysis-history-controls { max-width: 620px; }
+.batch-analysis-history-popup .ant-select-item-option-content { white-space: normal; overflow-wrap: anywhere; }
 .batch-analysis-page .batch-analysis-progress { margin-top: 4px; }
 .batch-report-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 16px; }
 .batch-report-controls > .ant-input-affix-wrapper { min-width: 240px; flex: 1; }
@@ -65,10 +75,10 @@
 .serial-analysis-no-data h2 { margin-top: 0; color: #344054; font-size: 16px; }
 .serial-analysis-no-data p { margin-bottom: 0; }
 @media (min-width: 1100px) {
-  .batch-analysis-page .analysis-workspace { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(400px, 1.2fr); align-items: center; }
+  .batch-analysis-page .analysis-workspace { display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 36%, 620px); align-items: center; }
+  .batch-analysis-page .analysis-history-controls { grid-column: 2; }
   .batch-analysis-page .analysis-workspace > .ant-alert, .batch-analysis-page .analysis-workspace > .ant-pagination,
   .batch-analysis-page .analysis-workspace > .batch-analysis-results { grid-column: 1 / -1; }
-  .batch-analysis-page .analysis-history-controls { max-width: none; }
 }
 @media (max-width: 600px) {
   .batch-analysis-page, .serial-analysis-report { padding: 12px; }

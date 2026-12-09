@@ -11,9 +11,12 @@ async function mockBatchApi(page: Page, options: {
   let roles = options.permissions;
   let exists = Boolean(options.saved);
   let complete = Boolean(options.saved);
+  const tests = [{ id: 'test-one', name: 'Current test' }, { id: 'test-two', name: 'Other test' }, { id: 'test-three', name: 'Third test' }];
+  let selectedTests: string[] | null = null;
   let release = () => {};
   const startGate = new Promise<void>((resolve) => { release = resolve; });
-  const job = () => ({ id: 'job-one', batch: 'batch', test: null, test_name: '', status: complete ? 'completed' : 'running',
+  const job = () => ({ id: 'job-one', batch: 'batch', all_tests: selectedTests === null,
+    tests: tests.filter(({ id }) => !selectedTests || selectedTests.includes(id)), status: complete ? 'completed' : 'running',
     generate_images: Boolean(options.images), generate_normal_images: false,
     created_at: '2026-11-22T07:00:00Z', total_count: 45, completed_count: complete ? 45 : 10, failed_count: 0, skipped_count: 2 });
   const paged = (results: unknown[], count = results.length) => ({ count, next: null, previous: null, results });
@@ -37,10 +40,12 @@ async function mockBatchApi(page: Page, options: {
       samples: Array.from({ length: 1001 }, (_, index) => 12 + Math.cos(index / 30) * 0.25) });
     if (path.endsWith('/measurement-batches/batch/')) return respond({ id: 'batch', created_at: '2026-11-22T07:00:00Z', recorded_by_code: 'tester',
       devices: ['SN-001', 'SN-002'].map((serial_number, index) => ({ id: `serial-${index}`, device_type: 'device', device_type_name: 'Device', serial_number, tests: [{ id: 'run', test: 'test-one', test_name: 'Current test', sample_rate_hz: 1000, executed_at: '2026-11-20T07:00:00Z' }] })) });
-    if (path.endsWith('/batch-analysis-runs/options/')) return respond({ tests: [{ id: 'test-one', name: 'Current test' }, { id: 'test-two', name: 'Other test' }] });
+    if (path.endsWith('/batch-analysis-runs/options/')) return respond({ tests });
     if (path.endsWith('/batch-analysis-runs/')) {
       if (request.method() === 'POST') {
-        posts.push(request.postDataJSON());
+        const payload = request.postDataJSON();
+        posts.push(payload);
+        if (!options.conflict) selectedTests = payload.tests;
         await startGate;
         exists = true;
         return options.conflict ? respond({ detail: 'This batch already has an active analysis.', job_id: 'job-one' }, 409) : respond(job(), 202);
@@ -198,7 +203,7 @@ test('opens anomaly images in new tabs and remembers each opened image after rel
   await normals.check();
   await page.getByRole('button', { name: 'Run batch analysis' }).click();
   await expect.poll(() => api.posts.length).toBe(1);
-  expect(api.posts).toEqual([{ batch: 'batch', test: null, generate_images: true, generate_normal_images: true }]);
+  expect(api.posts).toEqual([{ batch: 'batch', tests: null, generate_images: true, generate_normal_images: true }]);
   api.finish();
   api.release();
   const first = page.getByRole('link', { name: 'Current test / Start / Current', exact: true });
@@ -342,7 +347,7 @@ test('runs all tests once, polls progress, reopens history and reviews filtered 
   api.release();
   await expect(drawer.getByText('10 / 45', { exact: true })).toBeVisible();
   await expect(run).toBeDisabled();
-  expect(api.posts).toEqual([{ batch: 'batch', test: null, generate_images: true, generate_normal_images: false }]);
+  expect(api.posts).toEqual([{ batch: 'batch', tests: null, generate_images: true, generate_normal_images: false }]);
   await expect.poll(() => api.requests.filter((url) => url.endsWith('/job-one/')).length).toBeGreaterThan(1);
   await drawer.getByRole('button', { name: 'Back to batch', exact: true }).click();
   api.finish();
@@ -395,17 +400,40 @@ test('sends a selected test and handles another user starting the same batch wit
   await page.getByRole('button', { name: 'Anomaly detection', exact: true }).click();
   const drawer = page.getByRole('main', { name: 'Batch anomaly detection', exact: true });
   await expect(drawer.getByRole('button', { name: 'Run batch analysis', exact: true })).toBeEnabled();
-  await drawer.getByRole('combobox', { name: 'Tests to analyze' }).click();
-  await drawer.getByRole('combobox', { name: 'Tests to analyze' }).press('ArrowDown');
-  await drawer.getByRole('combobox', { name: 'Tests to analyze' }).press('Enter');
+  await drawer.getByRole('checkbox', { name: 'All tests', exact: true }).uncheck();
+  const tests = drawer.getByRole('combobox', { name: 'Tests to analyze' });
+  await tests.fill('Current test');
+  await tests.press('Enter');
   await drawer.getByRole('button', { name: 'Run batch analysis', exact: true }).click();
   api.release();
   await expect(drawer.getByRole('alert')).toContainText('already has an active analysis');
   await expect(drawer.getByText('10 / 45', { exact: true })).toBeVisible();
-  expect(api.posts).toEqual([{ batch: 'batch', test: 'test-one', generate_images: true, generate_normal_images: false }]);
+  expect(api.posts).toEqual([{ batch: 'batch', tests: ['test-one'], generate_images: true, generate_normal_images: false }]);
   await drawer.getByRole('button', { name: 'Refresh batch history' }).click();
   await expect(drawer.getByRole('button', { name: 'Run batch analysis', exact: true })).toBeDisabled();
   expect(api.posts).toHaveLength(1);
+});
+
+test('queues multiple selected tests in one request and shows their saved names', async ({ page }) => {
+  const api = await mockBatchApi(page);
+  await page.goto('/serial-batches/batch/analysis');
+  const workspace = page.getByRole('main', { name: 'Batch anomaly detection', exact: true });
+  await workspace.getByRole('checkbox', { name: 'All tests', exact: true }).uncheck();
+  const run = workspace.getByRole('button', { name: 'Run batch analysis', exact: true });
+  await expect(run).toBeDisabled();
+  const tests = workspace.getByRole('combobox', { name: 'Tests to analyze' });
+  await tests.fill('Current test');
+  await tests.press('Enter');
+  await tests.fill('Other test');
+  await tests.press('Enter');
+  await tests.press('Escape');
+  await run.click();
+  await expect.poll(() => api.posts).toEqual([
+    { batch: 'batch', tests: ['test-one', 'test-two'], generate_images: true, generate_normal_images: false },
+  ]);
+  api.release();
+  await expect(workspace.getByRole('region', { name: 'Batch analysis results' })
+    .getByText('Current test, Other test', { exact: true })).toBeVisible();
 });
 
 test('read-only permissions show saved results without execution controls or unauthorized details', async ({ page }) => {

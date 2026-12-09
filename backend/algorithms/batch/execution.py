@@ -60,20 +60,26 @@ class BatchAnalysisResult:
         return sum(item.status in ("missing_test", "unconfigured") for item in self.items)
 
 
-def _plan(batch: MeasurementBatch, test_id: UUID | str | None, *, lock_definitions=False) -> list[BatchAnalysisItem]:
+def batch_test_definitions(batch):
+    device_types = DeviceRun.objects.filter(batch=batch).order_by().values("device_type_id")
+    return TestDefinition.objects.filter(device_type_id__in=device_types)
+
+
+def _plan(batch: MeasurementBatch, test_ids, *, lock_definitions=False) -> tuple[list[BatchAnalysisItem], list[TestDefinition]]:
     serials = list(DeviceRun.objects.filter(batch=batch).order_by("serial_number", "id"))
-    device_types = {serial.device_type_id for serial in serials}
-    definitions = TestDefinition.objects.filter(device_type_id__in=device_types)
-    if test_id is not None:
-        selected = TestDefinition.objects.get(pk=test_id)
-        if selected.device_type_id not in device_types:
-            raise ValidationError("The selected test does not belong to a device type in this batch.")
-        definitions = definitions.filter(pk=selected.pk)
+    definitions = batch_test_definitions(batch)
+    if test_ids is not None:
+        test_ids = {UUID(str(test_id)) for test_id in test_ids}
+        if not test_ids:
+            raise ValidationError("Select at least one test, or choose all tests.")
+        definitions = definitions.filter(pk__in=test_ids)
     if lock_definitions:
         definitions = sorted(definitions.select_for_update().order_by("pk"), key=lambda test: (test.name, test.pk))
     else:
         definitions = list(definitions.order_by("name", "pk"))
     definition_ids = [test.pk for test in definitions]
+    if test_ids is not None and test_ids != set(definition_ids):
+        raise ValidationError("Each selected test must belong to a device type in this batch.")
     tests_by_device = defaultdict(list)
     for definition in definitions:
         tests_by_device[definition.device_type_id].append(definition.pk)
@@ -101,7 +107,7 @@ def _plan(batch: MeasurementBatch, test_id: UUID | str | None, *, lock_definitio
                     items.append(replace(item, test_run_id=run_id, status="unconfigured"))
                 for config_id in configs[definition_id]:
                     items.append(replace(item, test_run_id=run_id, config_id=config_id))
-    return items
+    return items, definitions
 
 
 def _load_signal_data(items: list[BatchAnalysisItem]) -> SignalData:
@@ -298,7 +304,7 @@ def run_batch_analysis(
     if not transaction.get_autocommit():
         raise RuntimeError("run_batch_analysis must be called outside a database transaction.")
     batch = MeasurementBatch.objects.get(pk=batch_id)
-    items = _plan(batch, test_id)
+    items, _ = _plan(batch, None if test_id is None else [test_id])
     return execute_batch_plan(batch.pk, items, max_workers=max_workers, model_cache=model_cache,
                               on_progress=on_progress, generate_images=generate_images,
                               generate_normal_images=generate_normal_images)

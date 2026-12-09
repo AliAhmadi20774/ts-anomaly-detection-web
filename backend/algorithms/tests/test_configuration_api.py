@@ -120,7 +120,7 @@ class ConfigurationApiTests(APITestCase):
         batch = MeasurementBatch.objects.create(recorded_by=self.admin)
         serial = DeviceRun.objects.create(batch=batch, device_type=self.test.device_type, serial_number="TEST-1")
         TestRun.objects.create(test=self.test, device_run=serial, recorded_by=self.admin)
-        job = create_batch_job(batch.pk, self.test.pk, self.admin)
+        job = create_batch_job(batch.pk, [self.test.pk], self.admin)
         section_url = reverse("test-section-detail", args=[section_id])
         config_url = reverse("section-configuration-detail", args=[config_id])
         self.assertEqual(self.client.patch(section_url, {"name": "Blocked"}, format="json").status_code, 409)

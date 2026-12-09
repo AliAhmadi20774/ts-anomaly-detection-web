@@ -2,7 +2,7 @@ import { ArrowLeftOutlined, ExperimentOutlined, ReloadOutlined } from '@ant-desi
 import { history, useModel, useParams } from '@umijs/max';
 import { Alert, Button, Checkbox, Empty, Pagination, Select, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type BatchAnalysisJob, batchAnalyses, defaultBatchImageOptions } from '@/services/batchAnalyses';
+import { type BatchAnalysisJob, type BatchTestChoice, batchAnalyses, batchTestLabel, defaultBatchImageOptions } from '@/services/batchAnalyses';
 import { type CurrentUser, hasPermission } from '@/services/auth';
 import { ApiError } from '@/services/client';
 import type { Page } from '@/services/definitions';
@@ -15,8 +15,9 @@ import './index.css';
 function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser }) {
   const canRun = ['algorithms.add_batchanalysisrun', 'algorithms.view_batchanalysistask', 'algorithms.add_analysisrun',
     'algorithms.view_analysisrun', 'algorithms.view_sectionmodelconfig', 'devices.view_testrun'].every((permission) => hasPermission(user, permission));
-  const [tests, setTests] = useState<{ id: string; name: string }[]>([]);
-  const [testId, setTestId] = useState('all');
+  const [tests, setTests] = useState<BatchTestChoice[]>([]);
+  const [allTests, setAllTests] = useState(true);
+  const [testIds, setTestIds] = useState<string[]>([]);
   const [images, setImages] = useState(defaultBatchImageOptions);
   const [optionsLoading, setOptionsLoading] = useState(canRun);
   const [optionsError, setOptionsError] = useState<string>();
@@ -44,7 +45,8 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
     batchAnalyses.options(batchId, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
       setTests(result.tests);
-      setTestId((current) => current === 'all' || result.tests.some((test) => test.id === current) ? current : 'all');
+      const available = new Set(result.tests.map((test) => test.id));
+      setTestIds((current) => current.filter((id) => available.has(id)));
     }).catch((failure) => {
       if (!controller.signal.aborted) setOptionsError(failure instanceof Error ? failure.message : 'Could not load test choices.');
     }).finally(() => { if (!controller.signal.aborted) setOptionsLoading(false); });
@@ -72,12 +74,12 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
     setHistory((current) => current ? { ...current, results: current.results.map((item) => item.id === job.id ? job : item) } : current);
   }, []);
   const start = async () => {
-    if (mutationLock.current || hasActiveJob) return;
+    if (mutationLock.current || hasActiveJob || (!allTests && !testIds.length)) return;
     mutationLock.current = true;
     setStarting(true);
     setStartError(undefined);
     try {
-      const result = await batchAnalyses.start(batchId, testId === 'all' ? null : testId, images);
+      const result = await batchAnalyses.start(batchId, allTests ? null : testIds, images);
       if (mounted.current) { setSelectedId(result.id); setCurrentJob(result); }
     } catch (failure) {
       if (!mounted.current) return;
@@ -91,7 +93,7 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
   };
   const options = history?.results.map((item) => {
     const job = currentJob?.id === item.id ? currentJob : item;
-    return { value: job.id, label: `${formatTehranDateTime(job.created_at)} · ${job.test_name || 'All tests'} · ${batchStatus[job.status]}` };
+    return { value: job.id, label: `${formatTehranDateTime(job.created_at)} · ${batchTestLabel(job)} · ${batchStatus[job.status]}` };
   }) ?? [];
   if (selectedId && !options.some((item) => item.value === selectedId)) options.unshift({ value: selectedId, label: 'Selected batch analysis' });
 
@@ -100,23 +102,33 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
       {optionsError ? <Alert type="error" showIcon title={optionsError} action={<Button size="small" onClick={() => setRefresh((value) => value + 1)}>Retry</Button>} />
         : !optionsLoading && tests.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No test definitions for this batch" />
           : <div className="batch-analysis-run-controls">
-            <Select aria-label="Tests to analyze" className="analysis-selector" value={testId} loading={optionsLoading} disabled={starting || optionsLoading}
-              options={[{ value: 'all', label: 'All tests' }, ...tests.map((test) => ({ value: test.id, label: test.name }))]} onChange={setTestId} />
-            <Checkbox checked={images.generate_images} disabled={starting || Boolean(hasActiveJob)}
-              onChange={({ target }) => setImages({ ...images, generate_images: target.checked })}>Generate anomaly images</Checkbox>
-            <Checkbox checked={images.generate_normal_images} disabled={starting || Boolean(hasActiveJob)}
-              onChange={({ target }) => setImages({ ...images, generate_normal_images: target.checked })}>Generate normal images</Checkbox>
-            <Button aria-label="Run batch analysis" type="primary" icon={<ExperimentOutlined aria-hidden="true" />} loading={starting}
-              disabled={starting || optionsLoading || historyLoading || Boolean(historyError) || Boolean(hasActiveJob)} onClick={() => void start()}>Run analysis</Button>
+            <div className="batch-analysis-test-controls">
+              <Checkbox checked={allTests} disabled={starting || optionsLoading || Boolean(hasActiveJob)}
+                onChange={({ target }) => setAllTests(target.checked)}>All tests</Checkbox>
+              {!allTests && <Select aria-label="Tests to analyze" className="analysis-selector" mode="multiple" maxTagCount={2}
+                showSearch={{ optionFilterProp: 'label' }}
+                placeholder="Select tests" value={testIds} loading={optionsLoading} disabled={starting || optionsLoading || Boolean(hasActiveJob)}
+                options={tests.map((test) => ({ value: test.id, label: test.name }))} onChange={setTestIds} />}
+            </div>
+            <div className="batch-analysis-actions">
+              <Checkbox checked={images.generate_images} disabled={starting || Boolean(hasActiveJob)}
+                onChange={({ target }) => setImages({ ...images, generate_images: target.checked })}>Generate anomaly images</Checkbox>
+              <Checkbox checked={images.generate_normal_images} disabled={starting || Boolean(hasActiveJob)}
+                onChange={({ target }) => setImages({ ...images, generate_normal_images: target.checked })}>Generate normal images</Checkbox>
+              <Button aria-label="Run batch analysis" type="primary" icon={<ExperimentOutlined aria-hidden="true" />} loading={starting}
+                disabled={starting || optionsLoading || historyLoading || Boolean(historyError) || Boolean(hasActiveJob) || (!allTests && !testIds.length)}
+                onClick={() => void start()}>Run analysis</Button>
+            </div>
           </div>}
     </>}
-    {startError && <Alert type="error" showIcon title={startError} />}
     <div className="analysis-history-controls">
       <Select aria-label="Batch analysis history" className="analysis-selector" value={selectedId} loading={historyLoading}
+        virtual={false} classNames={{ popup: { root: 'batch-analysis-history-popup' } }}
         disabled={starting || historyLoading || !history?.results.length} placeholder="No saved batch analyses" options={options}
         onChange={(id) => { setSelectedId(id); setCurrentJob(undefined); }} />
       <Button aria-label="Refresh batch history" icon={<ReloadOutlined />} loading={historyLoading} disabled={starting} onClick={() => setRefresh((value) => value + 1)} />
     </div>
+    {startError && <Alert type="error" showIcon title={startError} />}
     {historyError && <Alert type="error" showIcon title={historyError} />}
     <Pagination current={historyPage} pageSize={50} total={history?.count ?? 0} size="small" simple hideOnSinglePage
       onChange={(page) => { setHistoryPage(page); setSelectedId(undefined); setCurrentJob(undefined); }} />

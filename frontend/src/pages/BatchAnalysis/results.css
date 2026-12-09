@@ -11,8 +11,6 @@
 .batch-analysis-results .ant-table-expanded-row > .ant-table-cell { padding: 20px !important; }
 @media (max-width: 540px) {
   .batch-analysis-run-controls, .batch-analysis-filters { flex-wrap: wrap; }
-  .batch-analysis-run-controls .analysis-selector { flex-basis: 100%; }
-  .batch-analysis-run-controls > .ant-btn { margin-left: auto; }
 }
 .analysis-workspace { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 .analysis-history-controls { display: flex; gap: 8px; align-items: center; min-width: 0; }

@@ -2,16 +2,16 @@ from collections.abc import Mapping
 
 from rest_framework import serializers
 
-from algorithms.models import BatchAnalysisRun, BatchAnalysisTask
-from devices.models import MeasurementBatch, TestDefinition
+from algorithms.models import BatchAnalysisRun, BatchAnalysisTask, BatchAnalysisTestSelection
+from devices.models import MeasurementBatch
 
 
 class BatchAnalysisRequestSerializer(serializers.Serializer):
     generate_images = serializers.BooleanField(default=True)
     generate_normal_images = serializers.BooleanField(default=False)
     batch = serializers.PrimaryKeyRelatedField(queryset=MeasurementBatch.objects.only("id"), pk_field=serializers.UUIDField())
-    test = serializers.PrimaryKeyRelatedField(
-        queryset=TestDefinition.objects.only("id"), pk_field=serializers.UUIDField(), required=False, allow_null=True,
+    tests = serializers.ListField(
+        child=serializers.UUIDField(), required=False, allow_null=True, allow_empty=False,
     )
 
     def to_internal_value(self, data):
@@ -22,7 +22,17 @@ class BatchAnalysisRequestSerializer(serializers.Serializer):
         return super().to_internal_value(data)
 
 
+class BatchAnalysisTestSelectionSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source="test_id", read_only=True)
+    name = serializers.CharField(source="test_name", read_only=True)
+
+    class Meta:
+        model = BatchAnalysisTestSelection
+        fields = ("id", "name")
+
+
 class BatchAnalysisRunSerializer(serializers.ModelSerializer):
+    tests = BatchAnalysisTestSelectionSerializer(source="test_selections", many=True, read_only=True)
     total_count = serializers.IntegerField(read_only=True)
     completed_count = serializers.IntegerField(read_only=True)
     failed_count = serializers.IntegerField(read_only=True)
@@ -30,7 +40,7 @@ class BatchAnalysisRunSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = BatchAnalysisRun
-        fields = ("id", "batch", "test", "test_name", "status", "generate_images", "generate_normal_images",
+        fields = ("id", "batch", "all_tests", "tests", "status", "generate_images", "generate_normal_images",
                   "created_at", "started_at", "finished_at",
                   "total_count", "completed_count", "failed_count", "skipped_count")
         read_only_fields = fields

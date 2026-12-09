@@ -23,10 +23,10 @@ from algorithms.api.batch_serializers import (
 )
 from algorithms.api.pagination import AnalysisPagination
 from algorithms.api.permissions import BatchAnalysisPermissions
+from algorithms.batch.execution import batch_test_definitions
 from algorithms.batch.jobs import BatchAlreadyRunning, create_batch_job
 from algorithms.batch.reports import report_serials, serial_report, serial_summaries
 from algorithms.models import BatchAnalysisRun
-from devices.models import TestDefinition
 
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
             completed_count=Count("items", filter=~Q(items__status__in=["pending", "running"])),
             failed_count=Count("items", filter=Q(items__status__in=["failed", "interrupted"])),
             skipped_count=Count("items", filter=Q(items__status__in=["missing_test", "unconfigured"])),
-        ).order_by("-created_at", "-id")
+        ).prefetch_related("test_selections").order_by("-created_at", "-id")
 
     def filter_queryset(self, queryset):
         return super().filter_queryset(queryset) if self.action == "list" else queryset
@@ -66,15 +66,14 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
         try:
             serializer.is_valid(raise_exception=True)
             data = serializer.validated_data
-            test = data.get("test")
             job = create_batch_job(
-                data["batch"].pk, test.pk if test else None, request.user,
+                data["batch"].pk, data.get("tests"), request.user,
                 generate_images=data["generate_images"], generate_normal_images=data["generate_normal_images"],
             )
         except BatchAlreadyRunning as error:
             return Response({"detail": str(error), "job_id": str(error.job_id)}, status=409)
         except DjangoValidationError as error:
-            raise ValidationError({"test": error.messages}) from error
+            raise ValidationError({"tests": error.messages}) from error
         except DatabaseError:
             logger.exception("Batch analysis could not be queued.")
             return Response({"detail": "Batch analysis service is temporarily unavailable."}, status=503)
@@ -87,9 +86,7 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
     def options(self, request):
         query = BatchAnalysisOptionsQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        tests = TestDefinition.objects.filter(
-            device_type__device_runs__batch=query.validated_data["batch"],
-        ).distinct().order_by("name", "id").values("id", "name")
+        tests = batch_test_definitions(query.validated_data["batch"]).order_by("name", "id").values("id", "name")
         return Response({"tests": list(tests)})
 
     @action(detail=True, methods=["get"])

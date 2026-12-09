@@ -17,8 +17,8 @@ from django.db import DatabaseError, close_old_connections, connections, transac
 from django.utils import timezone
 
 from algorithms.batch.execution import BatchAnalysisItem, _plan, execute_batch_plan
-from algorithms.models import AnalysisRun, BatchAnalysisRun, BatchAnalysisTask, SectionModelConfig
-from devices.models import MeasurementBatch, TestDefinition
+from algorithms.models import AnalysisRun, BatchAnalysisRun, BatchAnalysisTask, BatchAnalysisTestSelection, SectionModelConfig
+from devices.models import MeasurementBatch
 
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ class BatchAlreadyRunning(Exception):
         super().__init__("This batch already has an active analysis.")
 
 
-def create_batch_job(batch_id, test_id, user, *, generate_images=False, generate_normal_images=False):
+def create_batch_job(batch_id, test_ids, user, *, generate_images=False, generate_normal_images=False):
     """Persist the whole plan before returning; no inference runs in this call."""
     workers = getattr(settings, "ANALYSIS_BATCH_WORKERS", 4)
     if type(workers) is not int or workers < 1:
@@ -43,13 +43,16 @@ def create_batch_job(batch_id, test_id, user, *, generate_images=False, generate
         active = BatchAnalysisRun.objects.filter(batch=batch, status__in=["queued", "running"]).first()
         if active is not None:
             raise BatchAlreadyRunning(active.pk)
-        plan = _plan(batch, test_id, lock_definitions=True)
-        test_names = dict(TestDefinition.objects.filter(pk__in={item.test_id for item in plan}).values_list("id", "name"))
+        plan, tests = _plan(batch, test_ids, lock_definitions=True)
+        test_names = {test.pk: test.name for test in tests}
         configs = SectionModelConfig.objects.select_related("section").in_bulk({item.config_id for item in plan if item.config_id})
         job = BatchAnalysisRun.objects.create(
-            batch=batch, test_id=test_id, test_name=test_names.get(test_id, ""), requested_by=user, max_workers=workers,
+            batch=batch, all_tests=test_ids is None, requested_by=user, max_workers=workers,
             generate_images=generate_images, generate_normal_images=generate_normal_images,
         )
+        BatchAnalysisTestSelection.objects.bulk_create([
+            BatchAnalysisTestSelection(job=job, test=test, test_name=test.name) for test in tests
+        ], batch_size=1000)
         BatchAnalysisTask.objects.bulk_create([
             BatchAnalysisTask(
                 job=job, position=index, device_run_id=item.device_run_id, serial_number=item.serial_number,

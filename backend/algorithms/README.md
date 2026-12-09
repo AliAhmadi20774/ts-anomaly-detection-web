@@ -416,7 +416,8 @@ the service does not read a local DAT folder directly.
 ## Batch queue and interface
 
 The **Anomaly detection** action opens `/serial-batches/{batchId}/analysis`, a
-full-page workspace for one test or all tests. The dashboard follows legacy's
+full-page workspace for one, several or all tests. Each job saves the chosen tests
+and their names as they were when queued. The dashboard follows legacy's
 serial status, coverage, per-test highlights, search and severity sorting. A
 separate serial-report route displays test tabs and the original signal with
 section names, boundaries and anomaly intervals. Serial summaries
@@ -430,7 +431,7 @@ Leaving the page does not cancel execution.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /api/batch-analysis-runs/` | Queue `{ "batch": "<uuid>", "test": null }`, or select a test-definition UUID; returns `202` and `Location`. |
+| `POST /api/batch-analysis-runs/` | Queue `{ "batch": "<uuid>", "tests": null }` for all tests, or send a nonempty list of test-definition UUIDs; returns `202` and `Location`. |
 | `GET /api/batch-analysis-runs/?batch=<uuid>` | Paginated history for an explicit batch. |
 | `GET /api/batch-analysis-runs/options/?batch=<uuid>` | Test choices belonging to the batch's device types, including missing expected tests. |
 | `GET /api/batch-analysis-runs/{id}/` | State and completed/failed/skipped item counts. |

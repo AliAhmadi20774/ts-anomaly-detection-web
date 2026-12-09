@@ -1,11 +1,16 @@
 import { apiRequest } from './client';
 import type { Page } from './definitions';
 
+export interface BatchTestChoice {
+  id: string;
+  name: string;
+}
+
 export interface BatchAnalysisJob {
   id: string;
   batch: string;
-  test: string | null;
-  test_name: string;
+  all_tests: boolean;
+  tests: BatchTestChoice[];
   status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted';
   created_at: string;
   total_count: number;
@@ -96,9 +101,11 @@ export const defaultBatchImageOptions: BatchImageOptions = {
   generate_normal_images: false,
 };
 
+export const batchTestLabel = (job: BatchAnalysisJob) => job.all_tests ? 'All tests' : job.tests.map((test) => test.name).join(', ');
+
 export const batchAnalyses = {
   options: (batch: string, signal?: AbortSignal) =>
-    apiRequest<{ tests: { id: string; name: string }[] }>('/batch-analysis-runs/options/', { params: { batch }, signal }),
+    apiRequest<{ tests: BatchTestChoice[] }>('/batch-analysis-runs/options/', { params: { batch }, signal }),
   history: (batch: string, page: number, signal?: AbortSignal) =>
     apiRequest<Page<BatchAnalysisJob>>('/batch-analysis-runs/', { params: { batch, page, page_size: 50 }, signal }),
   detail: (id: string, signal?: AbortSignal) => apiRequest<BatchAnalysisJob>(`/batch-analysis-runs/${id}/`, { signal }),
@@ -112,9 +119,9 @@ export const batchAnalyses = {
     `/backend/api/batch-analysis-runs/${encodeURIComponent(id)}/image/?analysis=${encodeURIComponent(analysis)}`,
   pdf: (id: string, device_run: string, signal?: AbortSignal) =>
     apiRequest<Blob>(`/batch-analysis-runs/${id}/pdf/`, { params: { device_run }, responseType: 'blob', signal }),
-  start: (batch: string, test: string | null, images = defaultBatchImageOptions) =>
+  start: (batch: string, tests: string[] | null, images = defaultBatchImageOptions) =>
     apiRequest<BatchAnalysisJob>('/batch-analysis-runs/', {
       method: 'POST',
-      data: { batch, test, ...images },
+      data: { batch, tests, ...images },
     }),
 };

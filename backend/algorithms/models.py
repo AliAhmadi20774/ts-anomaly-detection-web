@@ -263,8 +263,8 @@ class BatchAnalysisRun(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     batch = models.ForeignKey("devices.MeasurementBatch", on_delete=models.PROTECT, related_name="analysis_jobs")
-    test = models.ForeignKey("devices.TestDefinition", on_delete=models.PROTECT, null=True, blank=True)
-    test_name = models.TextField(blank=True)
+    tests = models.ManyToManyField("devices.TestDefinition", through="BatchAnalysisTestSelection", related_name="analysis_jobs")
+    all_tests = models.BooleanField(default=True)
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     max_workers = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     generate_images = models.BooleanField(default=False)
@@ -290,6 +290,17 @@ class BatchAnalysisRun(models.Model):
             models.CheckConstraint(condition=models.Q(max_workers__gt=0), name="batch_analysis_workers_positive"),
             models.CheckConstraint(condition=models.Q(status__in=["queued", "running", "completed", "failed", "interrupted"]), name="batch_analysis_status_valid"),
         ]
+
+
+class BatchAnalysisTestSelection(models.Model):
+    job = models.ForeignKey(BatchAnalysisRun, on_delete=models.CASCADE, related_name="test_selections")
+    test = models.ForeignKey("devices.TestDefinition", on_delete=models.PROTECT)
+    test_name = models.TextField()
+
+    class Meta:
+        db_table = "batch_analysis_test_selections"
+        ordering = ["test_name", "test_id"]
+        constraints = [models.UniqueConstraint(fields=["job", "test"], name="batch_analysis_test_unique")]
 
 
 class BatchAnalysisTask(models.Model):

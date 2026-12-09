@@ -1,7 +1,7 @@
 import { Link } from '@umijs/max';
 import { Alert, Button, Input, Progress, Select, Spin, Table, Tabs, Tag } from 'antd';
 import { type Key, useEffect, useState } from 'react';
-import { type BatchAnalysisItem, type BatchAnalysisJob, batchAnalyses, type BatchDecisionFilter } from '@/services/batchAnalyses';
+import { type BatchAnalysisItem, type BatchAnalysisJob, batchAnalyses, batchTestLabel, type BatchDecisionFilter } from '@/services/batchAnalyses';
 import type { Page } from '@/services/definitions';
 import AnalysisResults from './AnalysisResults';
 import BatchReport from './reports/BatchReport';
@@ -72,7 +72,7 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
     {!job && !error && <Spin aria-label="Loading batch analysis" />}
     {job && <>
       <div className="batch-analysis-progress">
-        <strong>{job.test_name || 'All tests'}</strong>
+        <strong>{batchTestLabel(job)}</strong>
         <Tag color={isBatchActive(job) ? 'processing' : job.status === 'completed' ? 'default' : 'error'}>{batchStatus[job.status]}</Tag>
         <span>{job.completed_count} / {job.total_count}</span>
       </div>
