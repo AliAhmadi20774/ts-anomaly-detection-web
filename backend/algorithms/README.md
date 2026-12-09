@@ -463,7 +463,8 @@ One embedded coordinator starts with each ASGI/WSGI application process. It clai
 queued requests using PostgreSQL row locks with `skip_locked`, then uses the shared
 parallel executor/model cache. No external broker is required. Set the application
 setting/environment variable `ANALYSIS_BATCH_WORKERS` to control the number of
-concurrent configuration groups per batch (default 1). Multiple web processes
+concurrent configuration groups per batch (default 1). The worker reads it when
+it starts a queued job. Multiple web processes
 each have a coordinator and model cache; they
 can run different batches concurrently. The cache is not shared across processes.
 

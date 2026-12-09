@@ -35,9 +35,6 @@ class BatchAlreadyRunning(Exception):
 
 def create_batch_job(batch_id, test_ids, user, *, generate_images=False, generate_normal_images=False):
     """Persist the whole plan before returning; no inference runs in this call."""
-    workers = getattr(settings, "ANALYSIS_BATCH_WORKERS", 4)
-    if type(workers) is not int or workers < 1:
-        raise ValueError("ANALYSIS_BATCH_WORKERS must be a positive integer.")
     with transaction.atomic():
         batch = MeasurementBatch.objects.select_for_update().get(pk=batch_id)
         active = BatchAnalysisRun.objects.filter(batch=batch, status__in=["queued", "running"]).first()
@@ -47,7 +44,7 @@ def create_batch_job(batch_id, test_ids, user, *, generate_images=False, generat
         test_names = {test.pk: test.name for test in tests}
         configs = SectionModelConfig.objects.select_related("section").in_bulk({item.config_id for item in plan if item.config_id})
         job = BatchAnalysisRun.objects.create(
-            batch=batch, all_tests=test_ids is None, requested_by=user, max_workers=workers,
+            batch=batch, all_tests=test_ids is None, requested_by=user,
             generate_images=generate_images, generate_normal_images=generate_normal_images,
         )
         BatchAnalysisTestSelection.objects.bulk_create([
@@ -96,6 +93,9 @@ def process_next_job() -> bool:
         job = BatchAnalysisRun.objects.select_for_update(skip_locked=True).filter(status="queued").order_by("created_at", "id").first()
         if job is None:
             return False
+        workers = settings.ANALYSIS_BATCH_WORKERS
+        if type(workers) is not int or workers < 1:
+            raise ValueError("ANALYSIS_BATCH_WORKERS must be a positive integer.")
         job.status = "running"
         job.started_at = job.heartbeat_at = timezone.now()
         job.run_token = uuid4()
@@ -116,7 +116,7 @@ def process_next_job() -> bool:
             ).update(status=item.status, error_message=item.error_message)
             heartbeat()
 
-        execute_batch_plan(job.batch_id, items, max_workers=job.max_workers, on_progress=heartbeat,
+        execute_batch_plan(job.batch_id, items, max_workers=workers, on_progress=heartbeat,
                            on_item_finished=save_item, generate_images=job.generate_images,
                            generate_normal_images=job.generate_normal_images)
         owned.update(status="completed", finished_at=timezone.now(), heartbeat_at=timezone.now())

@@ -266,7 +266,6 @@ class BatchAnalysisRun(models.Model):
     tests = models.ManyToManyField("devices.TestDefinition", through="BatchAnalysisTestSelection", related_name="analysis_jobs")
     all_tests = models.BooleanField(default=True)
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    max_workers = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     generate_images = models.BooleanField(default=False)
     generate_normal_images = models.BooleanField(default=False)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
@@ -287,7 +286,6 @@ class BatchAnalysisRun(models.Model):
             models.UniqueConstraint(
                 fields=["batch"], condition=models.Q(status__in=["queued", "running"]), name="batch_analysis_one_active",
             ),
-            models.CheckConstraint(condition=models.Q(max_workers__gt=0), name="batch_analysis_workers_positive"),
             models.CheckConstraint(condition=models.Q(status__in=["queued", "running", "completed", "failed", "interrupted"]), name="batch_analysis_status_valid"),
         ]
 

@@ -130,6 +130,16 @@ class BatchAnalysisApiTests(APITransactionTestCase):
             self.assertEqual(list(analysis.windows.values_list("score", flat=True)), expected)
         self.assertIn("no-store", detail["Cache-Control"])
 
+    def test_queued_job_uses_worker_limit_at_execution(self):
+        with override_settings(ANALYSIS_BATCH_WORKERS=1):
+            job = self.create_job()
+        with override_settings(ANALYSIS_BATCH_WORKERS=3), patch("algorithms.batch.jobs.execute_batch_plan") as execute:
+            self.assertTrue(process_next_job())
+        execute.assert_called_once()
+        self.assertEqual(execute.call_args.kwargs["max_workers"], 3)
+        job.refresh_from_db()
+        self.assertEqual(job.status, "completed")
+
     def image_job(self, **options):
         response = self.client.post(self.url, {
             "batch": str(self.batch.pk), "tests": [str(self.test.pk)], **options,
