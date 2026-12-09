@@ -1,14 +1,16 @@
-import { InboxOutlined } from '@ant-design/icons';
+import { CloudUploadOutlined, FileAddOutlined, FileSearchOutlined, ImportOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import {
   Alert, Button, Card, Collapse, Descriptions, List, Select, Space, Statistic,
-  Table, Tag, Typography, Upload,
+  Table, Tag, theme, Typography, Upload,
 } from 'antd';
 import type { TableColumnsType, UploadFile } from 'antd';
+import type { CSSProperties } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { deviceOptions, type SelectOption } from '@/services/definitions';
 import { type DatDevice, type DatFilePreview, type DatImportResult, type DatPreview, type DatTest, importDatFiles, previewDatFiles } from '@/services/datPreview';
 import { formatTehranDateTime } from '@/utils/dateTime';
+import './index.css';
 
 function TestDetails({ test }: { test: DatTest }) {
   const table = test.flat_result_table;
@@ -48,6 +50,7 @@ function DeviceDetails({ device }: { device: DatDevice }) {
 }
 
 export default function DatPreviewPage() {
+  const { token } = theme.useToken();
   const [files, setFiles] = useState<UploadFile[]>([]);
   const [deviceType, setDeviceType] = useState<string>();
   const [deviceChoices, setDeviceChoices] = useState<SelectOption[]>([]);
@@ -172,43 +175,67 @@ export default function DatPreviewPage() {
   return (
     <PageContainer title="DAT file preview" subTitle="Select a batch of DAT files and inspect their contents before importing.">
       <Space orientation="vertical" size="large" style={{ width: '100%' }}>
-        <Alert type="info" showIcon title="Select a device type, then preview and import DAT files"
-          description="The DAT format is detected automatically. Older files can be previewed but cannot be imported. Supported files also need complete test metadata."
-        />
-        <Card title="New DAT batch">
-          <Space orientation="vertical" style={{ width: '100%', marginBottom: 16 }}>
-            <Typography.Text>Select the device type for these DAT files</Typography.Text>
-            <Select aria-label="Device type" placeholder="Select device type" value={deviceType}
-              showSearch filterOption={false} options={deviceChoices} loading={loadingDevices}
-              onSearch={searchDevices} onFocus={() => searchDevices('')} disabled={busy}
-              onChange={(value: string) => { setDeviceType(value); clearSelection(); }}
-              style={{ width: '100%', maxWidth: 400 }}
-            />
-          </Space>
-          <Upload.Dragger multiple accept=".dat" disabled={busy || !deviceType} fileList={files}
-            beforeUpload={(file, selection) => {
-              if (file === selection[0]) replaceFiles(selection.map((item, index) => ({
-                uid: String(index), name: item.name, size: item.size,
-                type: item.type, originFileObj: item,
-              })));
-              return Upload.LIST_IGNORE;
-            }}
-            onRemove={(file) => { removeFile(file.uid); return true; }}
-          >
-            <p className="ant-upload-drag-icon"><InboxOutlined /></p>
-            <p>{deviceType ? 'Choose DAT files or drop them here' : 'Select a device type first'}</p>
-            <p>Each new choice replaces the previous selection. Select multiple files together for one batch.</p>
-          </Upload.Dragger>
-          {files.length > 0 && <Button disabled={busy} onClick={clearSelection} style={{ marginTop: 16 }}>Clear selection</Button>}
-          {fileError && <Alert type="warning" title={fileError} style={{ marginTop: 16 }} />}
-          <Space wrap style={{ marginTop: 16 }}>
-            <Button type="primary" loading={busy && !importing} disabled={!deviceType || !files.length || Boolean(fileError) || busy} onClick={handlePreview}>Preview files</Button>
-            <Button loading={importing} disabled={busy || !deviceType || !readyCurrentFiles.length} onClick={handleImport}>
-              Import {readyCurrentFiles.length} ready file{readyCurrentFiles.length === 1 ? '' : 's'}
-            </Button>
-            {busy && !importing && <Button onClick={() => requestRef.current?.abort()}>Cancel preview</Button>}
-            <Typography.Text>{files.length} file{files.length === 1 ? '' : 's'} selected</Typography.Text>
-          </Space>
+        <Card className="dat-import-card" classNames={{ header: 'dat-import-header', body: 'dat-import-body' }} style={{
+          '--dat-import-accent': token.colorPrimaryText,
+          '--dat-import-accent-bg': token.colorPrimaryBg,
+          '--dat-import-border': token.colorBorderSecondary,
+          '--dat-import-muted': token.colorTextSecondary,
+          '--dat-import-surface': token.colorFillAlter,
+          '--dat-import-drop-border': token.colorPrimaryBorder,
+          '--dat-import-drop-hover': token.colorPrimaryHover,
+        } as CSSProperties} title={
+          <h2 className="dat-import-title">
+            <span className="dat-import-icon"><FileAddOutlined aria-hidden="true" /></span>
+            Import DAT Files
+          </h2>
+        }>
+          <div className="dat-import-form">
+            <div>
+              <h3 className="dat-import-step"><span aria-hidden="true">1</span> Device type</h3>
+              <Select aria-label="Device type" placeholder="Select device type" value={deviceType}
+                showSearch filterOption={false} options={deviceChoices} loading={loadingDevices}
+                onSearch={searchDevices} onFocus={() => searchDevices('')} disabled={busy}
+                onChange={(value: string) => { setDeviceType(value); clearSelection(); }}
+                className="dat-import-device" size="large"
+              />
+              <div className="dat-import-note">
+                <Typography.Text strong>Select a device type, then preview and import DAT files</Typography.Text>
+                <p>The DAT format is detected automatically. Older files can be previewed but cannot be imported. Supported files also need complete test metadata.</p>
+              </div>
+            </div>
+            <div>
+              <h3 className="dat-import-step"><span aria-hidden="true">2</span> Add DAT files</h3>
+              <Upload.Dragger multiple accept=".dat" disabled={busy || !deviceType} fileList={files}
+                classNames={{ root: 'dat-import-upload', trigger: 'dat-import-dropzone' }}
+                beforeUpload={(file, selection) => {
+                  if (file === selection[0]) replaceFiles(selection.map((item, index) => ({
+                    uid: String(index), name: item.name, size: item.size,
+                    type: item.type, originFileObj: item,
+                  })));
+                  return Upload.LIST_IGNORE;
+                }}
+                onRemove={(file) => { removeFile(file.uid); return true; }}
+              >
+                <span className="dat-import-icon dat-import-upload-icon"><CloudUploadOutlined aria-hidden="true" /></span>
+                <p className="dat-import-drop-title">{deviceType ? 'Choose DAT files or drop them here' : 'Select a device type first'}</p>
+                <p className="dat-import-drop-hint">Each new choice replaces the previous selection. Select multiple files together for one batch.</p>
+              </Upload.Dragger>
+            </div>
+          </div>
+          {fileError && <Alert className="dat-import-warning" type="warning" title={fileError} />}
+          <div className="dat-import-footer">
+            <div className="dat-import-selection">
+              <span className="dat-import-count" role="status">{files.length} file{files.length === 1 ? '' : 's'} selected</span>
+              {files.length > 0 && <Button type="text" disabled={busy} onClick={clearSelection}>Clear selection</Button>}
+            </div>
+            <div className="dat-import-actions">
+              <Button type="primary" icon={<FileSearchOutlined aria-hidden="true" />} loading={busy && !importing} disabled={!deviceType || !files.length || Boolean(fileError) || busy} onClick={handlePreview}>Preview files</Button>
+              <Button icon={<ImportOutlined aria-hidden="true" />} loading={importing} disabled={busy || !deviceType || !readyCurrentFiles.length} onClick={handleImport}>
+                Import {readyCurrentFiles.length} ready file{readyCurrentFiles.length === 1 ? '' : 's'}
+              </Button>
+              {busy && !importing && <Button onClick={() => requestRef.current?.abort()}>Cancel preview</Button>}
+            </div>
+          </div>
         </Card>
         {error && <Alert type="error" showIcon title={error} />}
         {importResult && <Alert type={importResult.summary.errors || importResult.summary.skipped ? 'warning' : 'success'} showIcon
