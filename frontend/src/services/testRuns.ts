@@ -10,7 +10,6 @@ export interface FlatResultData {
 export interface TestRunDetail {
   id: string;
   flat_result_data: FlatResultData | null;
-  source_file_name: string;
   source_operator_name: string;
 }
 

@@ -1,3 +1,4 @@
+from django import forms
 from django.contrib import admin
 
 from devices.models import DeviceRun, DeviceType, MeasurementBatch, SignalDefinition, SignalTrace, TestDefinition, TestRun
@@ -51,25 +52,38 @@ class DeviceRunAdmin(admin.ModelAdmin):
         return False
 
 
+class TestRunAdminForm(forms.ModelForm):
+    device_serial_number = forms.CharField(max_length=128, label="Device serial number")
+
+
 @admin.register(TestRun)
 class TestRunAdmin(admin.ModelAdmin):
+    form = TestRunAdminForm
     list_display = ("device_serial_number", "test", "executed_at", "recorded_by")
-    list_filter = ("device_type",)
-    search_fields = ("device_serial_number", "test__name", "recorded_by__username")
+    list_filter = ("device_run__device_type",)
+    search_fields = ("device_run__serial_number", "test__name", "recorded_by__username")
     autocomplete_fields = ("test",)
-    readonly_fields = ("device_run", "device_type", "sample_rate_hz", "recorded_by", "created_at")
-    list_select_related = ("test", "device_type", "recorded_by", "device_run__batch")
+    readonly_fields = ("device_run", "sample_rate_hz", "recorded_by", "created_at")
+    list_select_related = ("test", "recorded_by", "device_run__batch", "device_run__device_type")
     list_per_page = 50
 
     def get_readonly_fields(self, request, obj=None):
-        return self.readonly_fields + (("test", "device_serial_number") if obj else ())
+        return self.readonly_fields + (("test", "device_serial_number", "device_type") if obj else ())
+
+    @admin.display(description="Device serial number", ordering="device_run__serial_number")
+    def device_serial_number(self, obj: TestRun) -> str:
+        return obj.device_run.serial_number
+
+    @admin.display(description="Device type")
+    def device_type(self, obj: TestRun) -> DeviceType:
+        return obj.device_run.device_type
 
     def save_model(self, request, obj, form, change) -> None:
         if not change:
             obj.recorded_by = request.user
             batch = MeasurementBatch.objects.create(recorded_by=request.user)
             obj.device_run = DeviceRun.objects.create(
-                batch=batch, device_type=obj.test.device_type, serial_number=obj.device_serial_number,
+                batch=batch, device_type_id=obj.test.device_type_id, serial_number=form.cleaned_data["device_serial_number"],
             )
 
         super().save_model(request, obj, form, change)
@@ -78,8 +92,8 @@ class TestRunAdmin(admin.ModelAdmin):
 @admin.register(SignalTrace)
 class SignalTraceAdmin(admin.ModelAdmin):
     list_display = ("test_run", "signal_definition", "sample_count")
-    search_fields = ("test_run__device_serial_number", "signal_definition__name")
-    list_select_related = ("test_run", "signal_definition")
+    search_fields = ("test_run__device_run__serial_number", "signal_definition__name")
+    list_select_related = ("test_run__device_run", "test_run__test", "signal_definition")
 
     @admin.display(description="Samples")
     def sample_count(self, obj: SignalTrace) -> int:

@@ -26,7 +26,7 @@ test('shows complete result tables beside the tests and switches between them', 
     }
     if (path.endsWith('/test-runs/first/')) {
       const baseRows = [['RMS', '001.20'], ['Peak', ''], ['Label', 'نتیجه'], ['Formula', '=1+1'], ['B', '5'], ['Last row', '6']];
-      return respond({ id: 'first', source_operator_name: 'sample-operator', source_file_name: 'reference.dat',
+      return respond({ id: 'first', source_operator_name: 'sample-operator',
         flat_result_data: { columns: ['Name', 'Value', ...Array.from({ length: 10 }, (_, i) => `Column ${i + 3}`)], column_count: 12,
           flattened_rows: Array.from({ length: 20 }, (_, i) => [
             ...(baseRows[i] || [`Row ${i + 1}`, String(i + 1)]), ...Array.from({ length: 10 }, (_, column) => `${i}.${column}`),
@@ -34,7 +34,7 @@ test('shows complete result tables beside the tests and switches between them', 
       });
     }
     if (path.endsWith('/test-runs/second/')) {
-      return respond({ id: 'second', source_operator_name: '', source_file_name: '',
+      return respond({ id: 'second', source_operator_name: '',
         flat_result_data: { columns: ['Metric', 'Reading', 'Unit'], column_count: 3,
           flattened_rows: ['Humidity', '60.000000', '%'] },
       });
@@ -142,9 +142,9 @@ test('plots on demand and exports selected or all tests with complete raw sample
         tests: ['alpha', 'beta'].map((id) => ({ id, test: id, test_name: id, executed_at: '2026-11-20T07:00:00Z', sample_rate_hz: 1000 })),
       }],
     });
-    if (path.endsWith('/test-runs/alpha/')) return respond({ id: 'alpha', source_file_name: 'reference.dat', source_operator_name: 'اپراتور',
+    if (path.endsWith('/test-runs/alpha/')) return respond({ id: 'alpha', source_operator_name: 'اپراتور',
       flat_result_data: { columns: ['Metric', 'Reading'], column_count: 2, flattened_rows: ['Leading zero', '001.20', 'Formula text', '=1+1', '<script>test</script>', 'نتیجه'] } });
-    if (path.endsWith('/test-runs/beta/')) return respond({ id: 'beta', source_file_name: 'second.dat', source_operator_name: 'Operator B',
+    if (path.endsWith('/test-runs/beta/')) return respond({ id: 'beta', source_operator_name: 'Operator B',
       flat_result_data: { columns: ['Different', 'Columns', 'Unit'], column_count: 3, flattened_rows: ['Beta result', '42', '%'] } });
     if (path.endsWith('/test-runs/alpha/signals/')) return respond([
       { id: 'pressure', name: 'pressure', sample_count: samples.length }, { id: 'temperature', name: 'temperature', sample_count: 3 },

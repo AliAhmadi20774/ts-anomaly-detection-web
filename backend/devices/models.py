@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
 from django.contrib.postgres.fields import ArrayField
@@ -133,33 +134,23 @@ class DeviceRun(models.Model):
 
 
 class TestRun(models.Model):
-    """Record one execution, preserving its device type and sampling rate."""
+    """Record one execution, preserving its sampling rate."""
 
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     test = models.ForeignKey(TestDefinition, on_delete=models.PROTECT, related_name="runs")
     device_run = models.ForeignKey(DeviceRun, on_delete=models.PROTECT, related_name="test_runs")
-    device_serial_number = models.CharField(max_length=128, validators=[RegexValidator(r"\S", "Enter a device serial number.")])
 
-    device_type = models.ForeignKey(DeviceType, on_delete=models.PROTECT, related_name="runs", editable=False)
     sample_rate_hz = models.FloatField(editable=False)
 
     executed_at = models.DateTimeField(default=timezone.now)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="test_runs")
     flat_result_data = models.JSONField(null=True, blank=True, validators=[FlatResultDataValidator()])
-    source_file_name = models.CharField(max_length=255, blank=True)
-    source_file_sha256 = models.CharField(max_length=64, blank=True)
-    source_device_index = models.PositiveIntegerField(null=True, blank=True)
-    source_test_index = models.PositiveIntegerField(null=True, blank=True)
     source_operator_name = models.CharField(max_length=255, blank=True)
 
     class Meta:
         db_table = "test_runs"
         ordering = ["-executed_at", "-id"]
         constraints = [
-            models.CheckConstraint(
-                condition=GreaterThan(Length(Trim("device_serial_number")), 0),
-                name="test_runs_serial_not_blank",
-            ),
             models.CheckConstraint(
                 condition=(models.Q(sample_rate_hz__gt=0) & models.Q(sample_rate_hz__lt=float("inf"))),
                 name="test_runs_sample_rate_valid",
@@ -168,8 +159,8 @@ class TestRun(models.Model):
 
     def save(self, *args, **kwargs) -> None:
         if self._state.adding:
-            self.device_type = self.device_run.device_type
-            self.device_serial_number = self.device_run.serial_number
+            if self.test.device_type_id != self.device_run.device_type_id:
+                raise ValidationError({"device_run": "The device type must match the test definition."})
             self.sample_rate_hz = self.test.sample_rate_hz
 
         super().save(*args, **kwargs)
@@ -179,7 +170,7 @@ class TestRun(models.Model):
         return self.device_run.batch.created_at
 
     def __str__(self) -> str:
-        return f"{self.device_serial_number} / {self.test.name} / {self.executed_at}"
+        return f"{self.device_run.serial_number} / {self.test.name} / {self.executed_at}"
 
 
 class SignalTrace(models.Model):

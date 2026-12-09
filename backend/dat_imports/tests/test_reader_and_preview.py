@@ -61,14 +61,15 @@ class DatReaderTests(SimpleTestCase):
         self.assertEqual(data["format"], "current")
         self.assertIsNone(data["devices"][0]["tests"][0]["operator_name"])
 
-    def test_only_first_device_and_all_its_tests_are_read(self) -> None:
+    def test_all_devices_and_their_tests_are_read(self) -> None:
         root = current_pb2.Array_ProtoDevice.FromString(make_payload())
         root.items[0].testResult.add(testName="Second test").signals.add(name="pressure").data.append(5)
         root.items.add(deviceSeries="Pump", serialNumber="SN-002").testResult.add(testName="Temperature").signals.add(name="temperature").data.append(22)
         _, data = self.reader.read(make_upload(root.SerializeToString()))
-        self.assertEqual(len(data["devices"]), 1)
-        self.assertEqual(data["devices"][0]["serial_number"], "SN-001")
-        self.assertEqual(len(data["devices"][0]["tests"]), 2)
+        self.assertEqual([device["serial_number"] for device in data["devices"]], ["SN-001", "SN-002"])
+        self.assertEqual([[test["name"] for test in device["tests"]] for device in data["devices"]], [
+            ["Vibration", "Second test"], ["Temperature"],
+        ])
 
     def test_invalid_numeric_values_are_reported_and_json_safe(self) -> None:
         root = current_pb2.Array_ProtoDevice.FromString(make_payload())
@@ -145,10 +146,12 @@ class DatPreviewApiTests(APITestCase):
         self.assertEqual(missing.status_code, 400)
         self.assertIn("device_type", missing.data)
         root = current_pb2.Array_ProtoDevice.FromString(make_payload())
-        root.items[0].deviceSeries = "Pump"
+        extra = root.items.add(deviceSeries="Pump", serialNumber="SN-002")
+        extra.testResult.extend(root.items[0].testResult)
         response = self.post_preview({"files": [make_upload(root.SerializeToString())]}, format="multipart")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["files"][0]["status"], "error")
+        self.assertIn("SN-002", response.data["files"][0]["error"])
         self.assertIn("does not match", response.data["files"][0]["error"])
         self.assertEqual(response.data["summary"]["readable"], 0)
 

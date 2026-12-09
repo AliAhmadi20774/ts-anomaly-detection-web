@@ -2,12 +2,21 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.exceptions import ValidationError
 from django.db.models.deletion import ProtectedError
-from django.test import Client
+from django.test import Client, SimpleTestCase
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
-from devices.models import DeviceType, TestDefinition, TestRun
+from devices.models import DeviceRun, DeviceType, TestDefinition, TestRun
+
+
+class TestRunModelTests(SimpleTestCase):
+    def test_cannot_create_run_for_a_different_device_type(self) -> None:
+        definition = TestDefinition(device_type=DeviceType(), sample_rate_hz=1000)
+        device_run = DeviceRun(device_type=DeviceType(), serial_number="SN-001")
+        with self.assertRaisesMessage(ValidationError, "The device type must match the test definition."):
+            TestRun(test=definition, device_run=device_run).save()
 
 
 class TestRunApiTests(APITestCase):
@@ -39,7 +48,7 @@ class TestRunApiTests(APITestCase):
         run = self.create_run()
 
         self.assertEqual(run.recorded_by, self.user)
-        self.assertEqual(run.device_type, self.device)
+        self.assertEqual(run.device_run.device_type, self.device)
         self.assertEqual(run.sample_rate_hz, 1000)
         self.assertEqual(run.created_at, run.device_run.batch.created_at)
         self.assertEqual(run.device_run.serial_number, "SN-001")
@@ -53,10 +62,11 @@ class TestRunApiTests(APITestCase):
         self.definition.save()
 
         run.refresh_from_db()
-        self.assertEqual(run.sample_rate_hz, 1000)
-        self.assertEqual(run.device_type, self.device)
-
-        self.assertEqual(run.sample_rate_hz, 1000)
+        response = self.client.get(reverse("test-run-detail", args=[run.pk]))
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["sample_rate_hz"], 1000)
+        self.assertEqual(response.data["device_type"], str(self.device.pk))
+        self.assertEqual(response.data["device_type_name"], self.device.name)
 
     def test_serial_date_and_parent_are_validated(self) -> None:
         for invalid in (
@@ -87,7 +97,7 @@ class TestRunApiTests(APITestCase):
         self.assertEqual(response.status_code, 200)
 
         run.refresh_from_db()
-        self.assertEqual(run.device_serial_number, "SN-002")
+        self.assertEqual(response.data["device_serial_number"], "SN-002")
         self.assertEqual(run.device_run.serial_number, "SN-002")
         self.assertEqual(run.sample_rate_hz, 1000)
         self.assertEqual(run.recorded_by, self.user)
@@ -112,6 +122,7 @@ class TestRunApiTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["count"], 2)
         self.assertEqual(len(response.data["results"]), 1)
+        self.assertEqual(response.data["results"][0]["device_serial_number"], "SN-001")
         self.assertEqual(response.data["results"][0]["recorded_by_code"], "run-admin")
         self.assertEqual(self.client.get(self.url, {"search": "missing"}).data["count"], 0)
         self.assertEqual(self.client.delete(reverse("test-run-detail", args=[first.pk])).status_code, 204)
@@ -142,4 +153,14 @@ class TestRunApiTests(APITestCase):
     def test_admin_add_form_handles_a_new_device_run(self) -> None:
         admin_client = Client()
         admin_client.force_login(self.user)
-        self.assertEqual(admin_client.get(reverse("admin:devices_testrun_add")).status_code, 200)
+        add_url = reverse("admin:devices_testrun_add")
+        self.assertEqual(admin_client.get(add_url).status_code, 200)
+        response = admin_client.post(add_url, {
+            "test": str(self.definition.pk), "device_serial_number": "SN-ADMIN",
+            "executed_at_0": "2026-11-19", "executed_at_1": "08:30:00",
+        })
+        self.assertEqual(response.status_code, 302)
+        run = TestRun.objects.get()
+        self.assertEqual(run.device_run.serial_number, "SN-ADMIN")
+        change = admin_client.get(reverse("admin:devices_testrun_change", args=[run.pk]))
+        self.assertContains(change, "SN-ADMIN")

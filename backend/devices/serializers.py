@@ -1,5 +1,6 @@
 import math
 
+from django.db import transaction
 from rest_framework import serializers
 
 from devices.models import DeviceRun, DeviceType, MeasurementBatch, SignalDefinition, TestDefinition, TestRun
@@ -40,7 +41,9 @@ class SignalDefinitionSerializer(serializers.ModelSerializer):
 
 class TestRunSerializer(serializers.ModelSerializer):
     test_name = serializers.CharField(source="test.name", read_only=True)
-    device_type_name = serializers.CharField(source="device_type.name", read_only=True)
+    device_serial_number = serializers.CharField(source="device_run.serial_number", max_length=128)
+    device_type = serializers.UUIDField(source="device_run.device_type_id", read_only=True)
+    device_type_name = serializers.CharField(source="device_run.device_type.name", read_only=True)
     recorded_by_code = serializers.CharField(source="recorded_by.username", read_only=True)
     created_at = serializers.DateTimeField(source="device_run.batch.created_at", read_only=True)
     measurement_batch = serializers.UUIDField(source="device_run.batch_id", read_only=True)
@@ -51,11 +54,11 @@ class TestRunSerializer(serializers.ModelSerializer):
             "id", "test", "test_name", "device_run", "measurement_batch", "device_serial_number",
             "device_type", "device_type_name", "sample_rate_hz", "executed_at", "recorded_by",
             "recorded_by_code", "created_at",
-            "flat_result_data", "source_file_name", "source_operator_name",
+            "flat_result_data", "source_operator_name",
         )
         read_only_fields = (
             "id", "device_run", "measurement_batch", "device_type", "sample_rate_hz", "recorded_by", "created_at",
-            "source_file_name", "source_operator_name",
+            "source_operator_name",
         )
 
     def validate_test(self, value: TestDefinition) -> TestDefinition:
@@ -65,16 +68,24 @@ class TestRunSerializer(serializers.ModelSerializer):
         return value
 
     def validate_device_serial_number(self, value: str) -> str:
-        if self.instance and value != self.instance.device_serial_number:
-            if self.instance.source_file_sha256 or self.instance.device_run.test_runs.exclude(pk=self.instance.pk).exists():
-                raise serializers.ValidationError("The serial number of an imported or shared device run cannot be changed.")
+        if self.instance and value != self.instance.device_run.serial_number:
+            if self.instance.device_run.test_runs.exclude(pk=self.instance.pk).exists():
+                raise serializers.ValidationError("The serial number of a shared device run cannot be changed.")
         return value
 
-    def update(self, instance: TestRun, validated_data: dict) -> TestRun:
-        serial_number = validated_data.get("device_serial_number")
-        if serial_number and serial_number != instance.device_serial_number:
-            from django.db import transaction
+    @transaction.atomic
+    def create(self, validated_data: dict) -> TestRun:
+        device_data = validated_data.pop("device_run")
+        batch = MeasurementBatch.objects.create(recorded_by=validated_data["recorded_by"])
+        device_run = DeviceRun.objects.create(
+            batch=batch, device_type_id=validated_data["test"].device_type_id, **device_data,
+        )
+        return super().create({**validated_data, "device_run": device_run})
 
+    def update(self, instance: TestRun, validated_data: dict) -> TestRun:
+        device_data = validated_data.pop("device_run", {})
+        serial_number = device_data.get("serial_number")
+        if serial_number is not None and serial_number != instance.device_run.serial_number:
             with transaction.atomic():
                 instance.device_run.serial_number = serial_number
                 instance.device_run.save(update_fields=["serial_number"])

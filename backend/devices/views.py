@@ -10,7 +10,7 @@ from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from devices.models import DeviceRun, DeviceType, MeasurementBatch, SignalDefinition, SignalTrace, TestDefinition, TestRun
+from devices.models import DeviceType, MeasurementBatch, SignalDefinition, SignalTrace, TestDefinition, TestRun
 from devices.permissions import ModelPermissions
 from devices.serializers import (
     DeviceTypeSerializer,
@@ -88,11 +88,21 @@ class MeasurementBatchViewSet(ReadOnlyModelViewSet):
     search_fields = ["devices__serial_number"]
 
 
+class TestRunFilter(filters.FilterSet):
+    device_type = filters.ModelChoiceFilter(
+        field_name="device_run__device_type", queryset=DeviceType.objects.all(),
+    )
+
+    class Meta:
+        model = TestRun
+        fields = ["test", "device_type"]
+
+
 class TestRunViewSet(ProtectedModelViewSet):
-    queryset = TestRun.objects.select_related("test", "device_type", "recorded_by", "device_run__batch")
+    queryset = TestRun.objects.select_related("test", "recorded_by", "device_run__batch", "device_run__device_type")
     serializer_class = TestRunSerializer
-    filterset_fields = ["test", "device_type"]
-    search_fields = ["device_serial_number", "test__name", "device_type__name"]
+    filterset_class = TestRunFilter
+    search_fields = ["device_run__serial_number", "test__name", "device_run__device_type__name"]
 
     def get_serializer_class(self):
         return TestRunListSerializer if self.action == "list" else TestRunSerializer
@@ -102,15 +112,7 @@ class TestRunViewSet(ProtectedModelViewSet):
         return queryset.defer("flat_result_data") if self.action == "list" else queryset
 
     def perform_create(self, serializer) -> None:
-        with transaction.atomic():
-            definition = serializer.validated_data["test"]
-            batch = MeasurementBatch.objects.create(recorded_by=self.request.user)
-            device_run = DeviceRun.objects.create(
-                batch=batch,
-                device_type=definition.device_type,
-                serial_number=serializer.validated_data["device_serial_number"],
-            )
-            serializer.save(recorded_by=self.request.user, device_run=device_run)
+        serializer.save(recorded_by=self.request.user)
 
     def perform_destroy(self, instance) -> None:
         with transaction.atomic():

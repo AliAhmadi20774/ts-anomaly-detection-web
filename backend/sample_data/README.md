@@ -29,7 +29,7 @@ The batch generator writes six additional, distinct files under `files/batch/`. 
 The DAT file has this structure:
 
 - Root: repeated devices (`items`).
-- Device: `deviceSeries`, `serialNumber`, repeated `testResult`. The project reads only the first root `items[0]` device entry from each DAT file.
+- Device: `deviceSeries`, `serialNumber`, repeated `testResult`. The reader processes every device entry; every device must match the selected type for the file to be imported.
 - Test: `testName`, `operatorName`, `date`, repeated `signals`, `flatResultDataTable`.
 - Signal: `name`, repeated numeric `data` samples.
 - Flat result table: `ColumnNames`, `FlattendRows`, `ColumnCount`. Columns are `Signal`, `Window`, `Start sample`, `End sample`, `Samples`, `Mean`, `RMS`, `Min`, `Max`, `PeakAbs`, `StdDev`, and `PeakToPeak`. Sample indexes are zero-based and end indexes are inclusive. Window rows cover the whole signal without gaps or overlap; `StdDev` is the population standard deviation. Statistics use strings with six decimal places; indexes and sample counts use integer strings.
@@ -45,4 +45,4 @@ python -m sample_data.generate_sample_batch
 
 Use `--help` on the single-file generator to set the output path, device, serial number, one or two test names, sample count, delay, sine period, step level, and sine amplitude. The batch generator accepts `--output-dir`. In the web DAT page, select **Detect format** or **Current format**, preview the files, then import the ready current-format files. To avoid definition warnings, register the `device1` device type, `test1` and `test2` test definitions, and the four sensor names listed above under each respective test first.
 
-Import requires a timezone-aware ISO 8601 date in each test. One import request creates one measurement batch. Each serial number in that batch has its own device run containing test runs, and each test run has four stored signal traces. The batch receipt timestamp is shared by all its tests. The source file name and operator are retained. The same DAT can be imported again in a new batch. Legacy DAT files remain preview-only because they do not contain the execution metadata needed for import.
+Import requires a timezone-aware ISO 8601 date in each test. One import request creates one measurement batch. Each serial number in that batch has its own device run containing test runs, and each test run has four stored signal traces. The batch receipt timestamp is shared by all its tests. The operator name is retained. The same DAT can be imported again in a new batch. Legacy DAT files remain preview-only because they do not contain the execution metadata needed for import.

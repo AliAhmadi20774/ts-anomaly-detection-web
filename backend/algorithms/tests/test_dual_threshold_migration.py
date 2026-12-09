@@ -18,7 +18,7 @@ class DualThresholdMigrationTests(TransactionTestCase):
 
     def test_existing_configuration_preserves_decisions_and_history_has_no_invented_upper_threshold(self):
         executor = MigrationExecutor(connection)
-        executor.migrate([self.previous])
+        executor.migrate([self.previous, ("devices", "0010_allow_repeated_dat_imports")])
         apps = executor.loader.project_state([self.previous]).apps
         user = get_user_model().objects.create_user(username="migration-user")
         device = apps.get_model("devices", "DeviceType").objects.create(name="Device")

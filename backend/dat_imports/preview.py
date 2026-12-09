@@ -12,9 +12,11 @@ class DatPreviewService:
 
     @staticmethod
     def device_type_error(data: dict, selected_device_type) -> str | None:
-        series = data["devices"][0]["device_series"]
-        if series != selected_device_type.name:
-            return f"DAT device type '{series}' does not match selected device type '{selected_device_type.name}'."
+        for device in data["devices"]:
+            series = device["device_series"]
+            if series != selected_device_type.name:
+                return f"{device['serial_number']}: DAT device type '{series}' does not match selected device type '{selected_device_type.name}'."
+        series = selected_device_type.name
         if DeviceType.objects.filter(name=series).exclude(pk=selected_device_type.pk).exists():
             return f"Device type name '{series}' is registered more than once; the DAT cannot identify which one it belongs to."
         return None

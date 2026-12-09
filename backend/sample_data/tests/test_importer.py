@@ -26,9 +26,9 @@ class DatImportApiTests(APITestCase):
     def post_import(self, data, **kwargs):
         return self.client.post(self.url, {"device_type": str(self.device.pk), **data}, **kwargs)
 
-    def make_upload(self, *, second_date="2026-11-20T10:30:00+03:30", serial="SN-001", extra_serial=None, device_series="Motor"):
+    def make_upload(self, *, second_date="2026-11-20T10:30:00+03:30", serial="SN-001", extra_serial=None, extra_device_series="Motor"):
         root = current_pb2.Array_ProtoDevice()
-        device = root.items.add(deviceSeries=device_series, serialNumber=serial)
+        device = root.items.add(deviceSeries="Motor", serialNumber=serial)
         for name, date in (("test1", "2026-11-20T10:30:00+03:30"), ("test2", second_date)):
             test = device.testResult.add(testName=name, operatorName="operator-1", date=date)
             test.signals.add(name="temperature_c").data.extend([20.0, 21.0, 22.0])
@@ -38,7 +38,8 @@ class DatImportApiTests(APITestCase):
             table.ColumnCount = 2
             table.FlattendRows.extend(["temperature_c", "21", "voltage_v", "12"])
         if extra_serial:
-            root.items.add(deviceSeries="Unregistered", serialNumber=extra_serial)
+            extra = root.items.add(deviceSeries=extra_device_series, serialNumber=extra_serial)
+            extra.testResult.extend(device.testResult)
         return SimpleUploadedFile("sample.dat", gzip.compress(root.SerializeToString()), content_type="application/octet-stream")
 
     def test_import_stores_all_samples(self) -> None:
@@ -69,11 +70,31 @@ class DatImportApiTests(APITestCase):
         detail = self.client.get(reverse("test-run-signal-samples", args=[run.pk, signal.pk]))
         self.assertEqual(detail.data["samples"], signal.samples)
 
+    def test_imported_serial_can_change_only_when_one_test_run_remains(self) -> None:
+        response = self.post_import({"files": [self.make_upload()]}, format="multipart")
+        self.assertEqual(response.status_code, 200, response.data)
+        run = TestRun.objects.get(test__name="test1")
+        detail = reverse("test-run-detail", args=[run.pk])
+        payload = {"device_serial_number": "SN-002"}
+
+        response = self.client.patch(detail, payload, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("device_serial_number", response.data)
+        self.assertEqual(DeviceRun.objects.get().serial_number, "SN-001")
+
+        TestRun.objects.get(test__name="test2").delete()
+        response = self.client.patch(detail, payload, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["device_serial_number"], "SN-002")
+        self.assertEqual(DeviceRun.objects.get().serial_number, "SN-002")
+
     def test_selected_device_type_is_required_and_mismatched_files_are_rejected(self) -> None:
         missing = self.client.post(self.url, {"files": [self.make_upload()]}, format="multipart")
         self.assertEqual(missing.status_code, 400)
         self.assertIn("device_type", missing.data)
-        response = self.post_import({"files": [self.make_upload(device_series="Pump"), self.make_upload()]}, format="multipart")
+        response = self.post_import({"files": [
+            self.make_upload(extra_serial="SN-002", extra_device_series="Pump"), self.make_upload(),
+        ]}, format="multipart")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual([item["status"] for item in response.data["files"]], ["error", "imported"])
         self.assertIn("does not match", response.data["files"][0]["errors"][0])
@@ -100,7 +121,6 @@ class DatImportApiTests(APITestCase):
         self.assertEqual(DeviceRun.objects.count(), 2)
         self.assertEqual(TestRun.objects.count(), 4)
         self.assertEqual(SignalTrace.objects.count(), 8)
-        self.assertEqual(TestRun.objects.order_by().values("source_file_sha256").distinct().count(), 1)
 
     def test_same_dat_can_appear_twice_in_one_batch(self) -> None:
         response = self.post_import({"files": [self.make_upload(), self.make_upload()]}, format="multipart")
@@ -131,13 +151,19 @@ class DatImportApiTests(APITestCase):
         self.assertEqual(DeviceRun.objects.count(), 1)
         self.assertEqual(DeviceRun.objects.get().test_runs.count(), 4)
 
-    def test_import_ignores_device_entries_after_index_zero(self) -> None:
+    def test_import_stores_all_devices_in_one_file(self) -> None:
         response = self.post_import({"files": [
-            self.make_upload(extra_serial="SN-IGNORED"),
+            self.make_upload(extra_serial="SN-002"),
         ]}, format="multipart")
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data["summary"]["test_runs"], 2)
-        self.assertEqual(list(DeviceRun.objects.values_list("serial_number", flat=True)), ["SN-001"])
+        self.assertEqual(response.data["summary"]["test_runs"], 4)
+        self.assertEqual(MeasurementBatch.objects.count(), 1)
+        self.assertEqual(list(DeviceRun.objects.values_list("serial_number", flat=True)), ["SN-001", "SN-002"])
+        self.assertEqual(set(TestRun.objects.values_list("device_run__serial_number", "test__name")), {
+            ("SN-001", "test1"), ("SN-001", "test2"),
+            ("SN-002", "test1"), ("SN-002", "test2"),
+        })
+        self.assertEqual(SignalTrace.objects.count(), 8)
 
     def test_invalid_second_test_rolls_back_whole_file(self) -> None:
         response = self.post_import({"files": [self.make_upload(second_date="bad-date")]}, format="multipart")

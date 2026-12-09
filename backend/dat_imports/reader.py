@@ -61,8 +61,7 @@ class DatReader:
 
         devices = []
         has_test_content = False
-        # This project uses only the first device entry from each DAT file.
-        for device in root.items[:1]:
+        for device in root.items:
             series = self.read_name(device.deviceSeries, "Device series")
             serial = self.read_name(device.serialNumber, "Device serial number")
             tests = []
