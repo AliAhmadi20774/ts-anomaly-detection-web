@@ -451,8 +451,10 @@ measurements, drawing and screenshots share that chart's implementation. There i
 no separate legacy chart or standalone HTML. Test switching uses the same compact
 menu at the left of the chart in serial details and anomaly reports.
 
-`BatchAnalysisRun` records scope, requesting user, worker limit, timestamps and
-lease. `BatchAnalysisTask` saves ordered planned rows and their display labels.
+`BatchAnalysisRun` records scope, requesting user, timestamps and lease.
+`BatchAnalysisTask` saves the ordered plan. Reports read the current device
+serial, the selected test name and the section and configuration names saved
+when the analysis ran. Tasks without an analysis use the current configuration.
 An optional one-to-one link from `AnalysisRun.batch_task` correlates a committed
 analysis even if its coordinator stops before updating the task. Existing single
 analysis history remains unchanged. Counts describe section/configuration tasks,
