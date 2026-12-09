@@ -15,9 +15,11 @@ A web platform for analyzing device test signals and detecting anomalies, with s
 
 The Django and DRF backend, React frontend, PostgreSQL setup, health endpoint, and API are working together. Current-format DAT files can be previewed and imported. Each import request creates one measurement batch with device serials, tests, and signal traces. The batch has one receipt timestamp; each test retains its own execution timestamp. Imported test runs store their complete signal samples and flat results; the serial-batches page shows batches, serials, tests, and parameter tables. The same DAT may be imported again as a separate batch.
 
+See the [DAT import data model](docs/dat-import-schema.md) for the database fields and relationships.
+
 The serial-details toolbar plots signals in a zoomable dialog. Excel exports the selected test or all tests, including metadata, parameter tables and raw samples. PDF provides metadata and parameter tables without charts. Measurement data is cached, and signal samples load on demand.
 
-The batch-details **Anomaly detection** action opens a full-page workspace for one selected test or all tests. Parallel analysis shares loaded signals and models. The dashboard follows the legacy report's serial status, coverage, highlights and filters. Each serial opens a separate report inside the app, with a compact test selector and a large signal plot showing section names, boundaries and warning/critical intervals. Reports never rerun inference. Progress and history survive leaving the page. Optional PNG generation saves input/reconstruction plots and window scores during the original execution.
+The batch-details **Anomaly detection** action opens a full-page workspace for one, several or all tests defined for the device types in that batch. Parallel analysis shares loaded signals and models. The dashboard follows the legacy report's serial status, coverage, highlights and filters. Each serial opens a separate report inside the app, with a compact test selector and a large signal plot showing section names, boundaries and warning/critical intervals. Reports never rerun inference. Progress and history survive leaving the page. Optional PNG generation saves input/reconstruction plots and window scores during the original execution.
 
 Serial details and anomaly reports use one shared signal chart, including mouse navigation, measurements, drawing and PNG screenshots. Standalone analysis execution is currently unavailable; saved section details are accessible from batch results.
 
