@@ -396,7 +396,8 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         TestDefinition.objects.filter(pk=self.test.pk).update(name=name)
         job = self.create_job(self.test.pk)
         self.assertEqual(job.test_selections.get().test_name, name)
-        self.assertEqual(set(job.items.values_list("test_name", flat=True)), {name})
+        rows = self.client.get(reverse("batch-analysis-run-items", args=[job.pk])).data["results"]
+        self.assertEqual({row["test_name"] for row in rows}, {name})
 
     def test_permissions_readonly_history_and_authentication(self):
         job = self.create_job()
@@ -517,21 +518,25 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         SignalTrace.objects.create(test_run=self.runs[0], signal_definition=unrelated, samples=[90, 90, 90, 90])
         job = self.create_job()
         self.execute()
-        SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(name="New config", threshold=100, critical_threshold=100)
+        TestSection.objects.filter(pk=self.config.section_id).update(name="New section")
+        TestDefinition.objects.filter(pk=self.test.pk).update(name="New test")
         self.config.inputs.all().delete()
         DeviceRun.objects.filter(pk=self.runs[0].device_run_id).update(serial_number="Renamed")
         with patch("algorithms.services.inference.load_model") as load:
             response = self.client.get(reverse("batch-analysis-run-report", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
         load.assert_not_called()
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data["serial_number"], "SN-001")
+        self.assertEqual(response.data["serial_number"], "Renamed")
         test, unconfigured = response.data["tests"]
+        self.assertEqual(test["test_name"], "Current test")
         self.assertEqual(len(test["signals"]), 1)
         trace = SignalTrace.objects.get(test_run=self.runs[0], signal_definition=self.signal)
         self.assertEqual(test["signals"][0]["id"], str(self.signal.pk))
         self.assertEqual(test["signals"][0]["trace_id"], str(trace.pk))
         self.assertEqual(test["signals"][0]["points"], [[0, 1], [0.001, 2], [0.002, 3], [0.003, 4]])
         section = test["sections"][0]
+        self.assertEqual((section["name"], section["config_name"]), ("Start", "Current"))
         self.assertEqual((section["threshold"], section["start_time_s"], section["end_time_s"]), (2.5, 0, 0.004))
         self.assertEqual((section["window_count"], section["anomaly_count"], section["max_score"]), (3, 2, 12.5))
         self.assertEqual(section["anomaly_ranges"], [[0.001, 0.004]])
@@ -539,9 +544,11 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(unconfigured["signals"], [])
         self.assertNotIn("weights", str(response.data))
         self.assertNotIn("settings_snapshot", str(response.data))
-        serials = self.client.get(reverse("batch-analysis-run-serials", args=[job.pk])).data
+        serials_url = reverse("batch-analysis-run-serials", args=[job.pk])
+        serials = self.client.get(serials_url, {"search": "Renamed"}).data
         self.assertEqual(serials["summary"]["anomaly"], 2)
-        self.assertEqual(serials["results"][0]["serial_number"], "SN-001")
+        self.assertEqual([row["serial_number"] for row in serials["results"]], ["Renamed"])
+        self.assertEqual(self.client.get(serials_url, {"search": "Start"}).data["count"], 2)
 
     def test_report_separates_warning_and_critical_ranges_using_saved_thresholds(self):
         SectionModelConfig.objects.filter(pk=self.config.pk).update(critical_threshold=6.5)
@@ -585,16 +592,16 @@ class BatchAnalysisApiTests(APITransactionTestCase):
                                            HTTP_ACCEPT="application/pdf, application/json")
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response["Content-Type"], "application/pdf")
-                self.assertIn('attachment; filename="SN-001-anomaly-report.pdf"', response["Content-Disposition"])
+                self.assertIn('attachment; filename="Renamed-anomaly-report.pdf"', response["Content-Disposition"])
                 self.assertIn("no-store", response["Cache-Control"])
                 self.assertEqual(response["X-Content-Type-Options"], "nosniff")
                 reader = PdfReader(BytesIO(b"".join(response.streaming_content)))
                 response.close()
                 text = "\n".join(page.extract_text() for page in reader.pages)
-                for expected in ("SN-001", "Current test", "Other test", "current_a", "Start / Current",
+                for expected in ("Renamed", "Current test", "Other test", "current_a", "Start / Current",
                                  "2 / 3", "12.5", "6.5", "Warning", "Critical", "0.001", "0.004", "No model"):
                     self.assertIn(expected, text)
-                for unwanted in ("SN-002", "Renamed", str(job.pk), str(self.config.pk), "weights", "Tehran"):
+                for unwanted in ("SN-002", "SN-001", str(job.pk), str(self.config.pk), "weights", "Tehran"):
                     self.assertNotIn(unwanted, text)
             load.assert_not_called()
             samples.assert_not_called()

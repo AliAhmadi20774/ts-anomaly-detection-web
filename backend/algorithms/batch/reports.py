@@ -6,6 +6,7 @@ from uuid import UUID
 
 from django.db.models import Case, CharField, Count, Exists, F, Func, OuterRef, Subquery, Value, When
 
+from algorithms.batch.labels import task_section_name, with_task_labels
 from algorithms.models import WindowResult
 from algorithms.services.signal_data import SignalData
 from devices.models import DeviceRun, SignalTrace
@@ -19,7 +20,6 @@ def report_serials(job, *, sort="serial"):
     ).exclude(status="succeeded", has_windows=True)
     anomalous = tasks.filter(status="succeeded", analysis__windows__status="anomaly")
     serials = DeviceRun.objects.filter(pk__in=job.items.values("device_run_id")).annotate(
-        saved_serial_number=Subquery(tasks.order_by("position").values("serial_number")[:1]),
         has_anomaly=Exists(anomalous),
         has_unassessed=Exists(unassessed),
     ).annotate(decision=Case(
@@ -27,14 +27,14 @@ def report_serials(job, *, sort="serial"):
         When(has_unassessed=True, then=Value("unassessed")),
         default=Value("normal"), output_field=CharField(),
     ))
-    serial_order = ("saved_serial_number", "id")
+    serial_order = ("serial_number", "id")
     if sort not in ("anomalous_sections", "severity"):
         return serials.order_by(*serial_order)
 
     # Use saved labels so two model configurations or repeated runs of the
     # same section count once, while identically named sections in two tests
     # remain distinct.
-    identity = Func("test_id", "section_name", function="ROW") if sort == "anomalous_sections" else F("test_id")
+    identity = Func("test_id", task_section_name(), function="ROW") if sort == "anomalous_sections" else F("test_id")
     totals = anomalous.order_by().values("device_run_id").annotate(
         total=Count(identity, distinct=True),
     ).values("total")
@@ -49,7 +49,7 @@ def serial_summaries(job, serials):
     by_serial = defaultdict(dict)
     images = defaultdict(list)
     image_failures = defaultdict(int)
-    tasks = job.items.filter(device_run_id__in=[serial.pk for serial in serials]).annotate(
+    tasks = with_task_labels(job.items.filter(device_run_id__in=[serial.pk for serial in serials])).annotate(
         has_windows=Exists(WindowResult.objects.filter(analysis_run__batch_task_id=OuterRef("pk"))),
         has_anomaly=Exists(WindowResult.objects.filter(analysis_run__batch_task_id=OuterRef("pk"), status="anomaly")),
     ).values("device_run_id", "test_id", "test_name", "section_name", "config_name", "config_id", "status", "has_windows", "has_anomaly",
@@ -86,7 +86,7 @@ def serial_summaries(job, serials):
             if test["anomalous_sections"]:
                 test["status"] = "anomaly"
         output.append({
-            "id": str(serial.pk), "serial_number": serial.saved_serial_number, "decision": serial.decision,
+            "id": str(serial.pk), "serial_number": serial.serial_number, "decision": serial.decision,
             "has_unassessed": serial.has_unassessed, "test_count": len(tests),
             "evaluated_tests": sum(test["evaluated"] for test in tests), "tests": tests,
             "images": images[serial.pk], "image_failures": image_failures[serial.pk],
@@ -155,6 +155,12 @@ def section_report(task):
     return result
 
 
+def serial_report_tasks(job, device_run_id):
+    return with_task_labels(job.items.filter(device_run_id=device_run_id)).select_related(
+        "analysis", "device_run__device_type",
+    ).order_by("position")
+
+
 def serial_report(job, device_run_id):
     """Return one serial's original signals and all saved section decisions.
 
@@ -162,7 +168,7 @@ def serial_report(job, device_run_id):
     Raw samples come from measurements. No model is invoked, and no checkpoint
     paths or internal failure diagnostics are exposed.
     """
-    tasks = list(job.items.filter(device_run_id=device_run_id).select_related("analysis", "device_run__device_type").order_by("position"))
+    tasks = list(serial_report_tasks(job, device_run_id))
     if not tasks:
         return None
     groups = {}

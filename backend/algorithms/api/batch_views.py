@@ -25,6 +25,7 @@ from algorithms.api.pagination import AnalysisPagination
 from algorithms.api.permissions import BatchAnalysisPermissions
 from algorithms.batch.execution import batch_test_definitions
 from algorithms.batch.jobs import BatchAlreadyRunning, create_batch_job
+from algorithms.batch.labels import task_section_name, with_task_labels, with_task_test_name
 from algorithms.batch.reports import report_serials, serial_report, serial_summaries
 from algorithms.models import BatchAnalysisRun
 
@@ -94,7 +95,9 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
         job = self.get_object()
         query = BatchAnalysisItemsQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        items = job.items.select_related("analysis").defer("analysis__settings_snapshot", "analysis__error_message").annotate(
+        items = with_task_labels(job.items.all()).select_related("analysis").defer(
+            "analysis__settings_snapshot", "analysis__error_message",
+        ).annotate(
             window_count=Count("analysis__windows"),
             anomaly_count=Count("analysis__windows", filter=Q(analysis__windows__status="anomaly")),
         ).order_by("position")
@@ -127,8 +130,10 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
         query = BatchAnalysisSerialsQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         if search := query.validated_data.get("search"):
-            matches = job.items.filter(Q(test_name__icontains=search) | Q(section_name__icontains=search)).values("device_run_id")
-            serials = serials.filter(Q(saved_serial_number__icontains=search) | Q(pk__in=matches))
+            matches = with_task_test_name(job.items.all()).alias(section_name=task_section_name()).filter(
+                Q(test_name__icontains=search) | Q(section_name__icontains=search),
+            ).values("device_run_id")
+            serials = serials.filter(Q(serial_number__icontains=search) | Q(pk__in=matches))
         decision = query.validated_data.get("decision")
         if decision == "needs_review":
             serials = serials.exclude(decision="normal")
@@ -144,7 +149,9 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
             page = self.paginate_queryset(serials)
             output = self.get_paginated_response(serial_summaries(job, page))
         output.data["summary"] = summary
-        output.data["tests"] = list(job.items.order_by("test_name", "test_id").values("test_id", "test_name").distinct())
+        output.data["tests"] = list(
+            with_task_test_name(job.items.all()).order_by("test_name", "test_id").values("test_id", "test_name").distinct(),
+        )
         return output
 
     @action(detail=True, methods=["get"])
@@ -177,7 +184,7 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
         """Serve only a saved image belonging to this job, with report permissions."""
         job = self.get_object()
         analysis_id = serializers.UUIDField().run_validation(request.query_params.get("analysis"))
-        task = job.items.select_related("analysis").filter(
+        task = with_task_labels(job.items.all()).select_related("analysis").filter(
             analysis__pk=analysis_id, analysis__status="succeeded",
         ).first()
         if task is None or not task.analysis.image:

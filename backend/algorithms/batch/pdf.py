@@ -18,7 +18,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Image, LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
-from algorithms.batch.reports import section_report
+from algorithms.batch.reports import section_report, serial_report_tasks
 
 
 _font_lock = Lock()
@@ -78,14 +78,13 @@ def _status(section):
 
 
 def build_serial_pdf(job, device_run_id):
-    """Return (saved serial number, rewound BytesIO), or None for a foreign serial.
+    """Return (serial number, rewound BytesIO), or None for a foreign serial.
 
     Decisions, bindings, bounds and thresholds come from the execution snapshot.
     Missing/failed tasks remain unassessed. Images are read only for anomalous
     sections; a missing image cannot prevent exporting the numerical results.
     """
-    tasks = list(job.items.filter(device_run_id=device_run_id)
-                 .select_related("analysis", "device_run__device_type").order_by("position"))
+    tasks = list(serial_report_tasks(job, device_run_id))
     if not tasks:
         return None
     styles = _styles()

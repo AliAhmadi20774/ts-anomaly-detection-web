@@ -301,7 +301,7 @@ class BatchAnalysisTestSelection(models.Model):
 
 
 class BatchAnalysisTask(models.Model):
-    """One planned section, or a missing/unconfigured test, with saved labels."""
+    """One planned section, or a missing/unconfigured test."""
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
@@ -316,13 +316,9 @@ class BatchAnalysisTask(models.Model):
     job = models.ForeignKey(BatchAnalysisRun, on_delete=models.CASCADE, related_name="items")
     position = models.PositiveIntegerField()
     device_run = models.ForeignKey("devices.DeviceRun", on_delete=models.PROTECT)
-    serial_number = models.CharField(max_length=128)
     test = models.ForeignKey("devices.TestDefinition", on_delete=models.PROTECT)
-    test_name = models.TextField()
     test_run = models.ForeignKey("devices.TestRun", on_delete=models.PROTECT, null=True, blank=True)
     config = models.ForeignKey(SectionModelConfig, on_delete=models.PROTECT, null=True, blank=True)
-    section_name = models.CharField(max_length=160, blank=True)
-    config_name = models.CharField(max_length=160, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices)
     error_message = models.CharField(max_length=255, blank=True)
 

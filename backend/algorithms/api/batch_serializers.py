@@ -47,6 +47,10 @@ class BatchAnalysisRunSerializer(serializers.ModelSerializer):
 
 
 class BatchAnalysisTaskSerializer(serializers.ModelSerializer):
+    serial_number = serializers.CharField(read_only=True)
+    test_name = serializers.CharField(read_only=True)
+    section_name = serializers.CharField(read_only=True)
+    config_name = serializers.CharField(read_only=True)
     analysis_id = serializers.UUIDField(source="analysis.id", read_only=True, default=None)
     threshold = serializers.FloatField(source="analysis.threshold", read_only=True, default=None)
     critical_threshold = serializers.FloatField(source="analysis.critical_threshold", read_only=True, default=None)

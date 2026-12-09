@@ -16,7 +16,7 @@ from django.db import DatabaseError, close_old_connections, connections, transac
 from django.utils import timezone
 
 from algorithms.batch.execution import BatchAnalysisItem, _plan, execute_batch_plan
-from algorithms.models import AnalysisRun, BatchAnalysisRun, BatchAnalysisTask, BatchAnalysisTestSelection, SectionModelConfig
+from algorithms.models import AnalysisRun, BatchAnalysisRun, BatchAnalysisTask, BatchAnalysisTestSelection
 from devices.models import MeasurementBatch
 
 
@@ -40,8 +40,6 @@ def create_batch_job(batch_id, test_ids, user, *, generate_images=False, generat
         if active is not None:
             raise BatchAlreadyRunning(active.pk)
         plan, tests = _plan(batch, test_ids, lock_definitions=True)
-        test_names = {test.pk: test.name for test in tests}
-        configs = SectionModelConfig.objects.select_related("section").in_bulk({item.config_id for item in plan if item.config_id})
         job = BatchAnalysisRun.objects.create(
             batch=batch, all_tests=test_ids is None, requested_by=user,
             generate_images=generate_images, generate_normal_images=generate_normal_images,
@@ -51,11 +49,9 @@ def create_batch_job(batch_id, test_ids, user, *, generate_images=False, generat
         ], batch_size=1000)
         BatchAnalysisTask.objects.bulk_create([
             BatchAnalysisTask(
-                job=job, position=index, device_run_id=item.device_run_id, serial_number=item.serial_number,
-                test_id=item.test_id, test_name=test_names[item.test_id], test_run_id=item.test_run_id,
+                job=job, position=index, device_run_id=item.device_run_id,
+                test_id=item.test_id, test_run_id=item.test_run_id,
                 config_id=item.config_id, status=item.status,
-                section_name=configs[item.config_id].section.name if item.config_id else "",
-                config_name=configs[item.config_id].name if item.config_id else "",
             ) for index, item in enumerate(plan)
         ], batch_size=1000)
         transaction.on_commit(_wake.set)
@@ -101,9 +97,9 @@ def process_next_job() -> bool:
     running_job = BatchAnalysisRun.objects.filter(pk=job.pk, status="running")
     try:
         items = [BatchAnalysisItem(
-            serial_number=item.serial_number, device_run_id=item.device_run_id, test_id=item.test_id,
+            serial_number=item.device_run.serial_number, device_run_id=item.device_run_id, test_id=item.test_id,
             test_run_id=item.test_run_id, config_id=item.config_id, status=item.status, batch_task_id=item.pk,
-        ) for item in job.items.order_by("position")]
+        ) for item in job.items.select_related("device_run").order_by("position")]
 
         def heartbeat(*_):
             running_job.update(heartbeat_at=timezone.now())

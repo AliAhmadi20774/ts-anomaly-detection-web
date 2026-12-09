@@ -12,7 +12,8 @@ from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
-from algorithms.models import AnalysisRun, SectionModelConfig, SectionModelInput, WindowResult
+from algorithms.batch.labels import with_task_test_name
+from algorithms.models import AnalysisRun, BatchAnalysisTask, SectionModelConfig, SectionModelInput, WindowResult
 from algorithms.preprocessing.pipeline import iter_preprocessed_windows
 from algorithms.preprocessing.windowing import SampleWindow
 from algorithms.runtimes.contracts import ReconstructionRuntime
@@ -327,10 +328,13 @@ def save_analysis_result(analysis: AnalysisRun, result: AnalysisResult, plot) ->
         from algorithms.batch.images import save_analysis_image
 
         try:
-            task = analysis.batch_task if analysis.batch_task_id else None
+            task = (
+                with_task_test_name(BatchAnalysisTask.objects.select_related("device_run")).get(pk=analysis.batch_task_id)
+                if analysis.batch_task_id else None
+            )
             save_analysis_image(
                 analysis, result, plot,
-                serial_number=task.serial_number if task else analysis.test_run.device_run.serial_number,
+                serial_number=task.device_run.serial_number if task else analysis.test_run.device_run.serial_number,
                 test_name=task.test_name if task else analysis.test_run.test.name,
             )
         except Exception:
