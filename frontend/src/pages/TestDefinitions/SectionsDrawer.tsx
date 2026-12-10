@@ -47,7 +47,7 @@ function ReferencePreview({ test, items }: { test: TestDefinition; items: TestSe
         {reference.rate !== test.sample_rate_hz && <Alert type="warning"
           title="This recording uses a different sample rate from the test definition." />}
         <div style={{ height: 400 }}>
-          <SignalChart signals={reference.signals} sampleRate={reference.rate} testName={test.name} sections={bands} />
+          <SignalChart signals={reference.signals} sampleRate={reference.rate} testName={test.name} sections={bands} showSectionTimeline />
         </div>
       </Space> : <Empty description="The latest recorded test has no signals to preview." />}
   </Card>;

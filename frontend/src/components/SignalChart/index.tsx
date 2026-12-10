@@ -10,6 +10,7 @@ import { signalScreenshot } from './screenshot';
 import { downloadFile } from '@/utils/testReport';
 import { SignalDrawingOverlay, SignalDrawingTools, useSignalDrawing } from './Drawing';
 import SignalMeasurement, { type Endpoint, type Measurement } from './Measurement';
+import SectionTimeline from './SectionTimeline';
 import useHorizontalPan from './useHorizontalPan';
 
 use([LineChart, GridComponent, DataZoomComponent, MarkAreaComponent, MarkLineComponent, CanvasRenderer]);
@@ -69,11 +70,12 @@ function nearestSample(chart: EChartsType, signal: SignalTraceData, sampleRate: 
   return sample;
 }
 
-export default function SignalChart({ signals, sampleRate, testName, testSelector, sections }: {
+export default function SignalChart({ signals, sampleRate, testName, testSelector, sections, showSectionTimeline = false }: {
   signals: SignalTraceData[]; sampleRate: number; testName: string; testSelector?: ReactNode; sections?: SignalSection[];
+  showSectionTimeline?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const legend = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLDivElement>(null);
   const grid = useRef({ ...defaultGrid }).current;
   const chart = useRef<EChartsType | null>(null);
   const timeWindowRef = useRef<[number, number]>([0, 100]);
@@ -167,7 +169,7 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
       if (!Number.isFinite(low)) { low = 0; high = 1; }
       const padding = (high - low || Math.abs(high) || 1) * 0.06;
       const regions: NonNullable<LineSeriesOption['markArea']>['data'] = [];
-      for (const section of sections ?? []) {
+      for (const section of showSectionTimeline ? [] : sections ?? []) {
         regions.push([
           { name: section.name, xAxis: section.startTime, itemStyle: { color: 'transparent' },
             label: { show: true, position: 'insideTop', color: '#667085', fontSize: 11 } },
@@ -200,7 +202,10 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
       seriesIds = (instance.getOption().series as { id?: string }[]).map((series) => series?.id);
       setViewRevision((revision) => revision + 1);
     };
-    grid.top = Math.max(defaultGrid.top, (legend.current?.getBoundingClientRect().height ?? 0) + 24);
+    const updateGridTop = () => {
+      grid.top = Math.max(defaultGrid.top, (header.current?.getBoundingClientRect().height ?? 0) + 24);
+    };
+    updateGridTop();
     instance.setOption({
       animation: false,
       grid,
@@ -274,14 +279,14 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
     instance.on('mouseout', clearHover);
     instance.getZr().on('globalout', clearHover);
     const observer = new ResizeObserver(() => {
-      horizontalPan.stop();
-      grid.top = Math.max(defaultGrid.top, (legend.current?.getBoundingClientRect().height ?? 0) + 24);
+      if (instance.getWidth() !== viewport.clientWidth || instance.getHeight() !== viewport.clientHeight) horizontalPan.stop();
+      updateGridTop();
       instance.resize();
       instance.setOption({ grid });
       draw();
     });
     observer.observe(host.current);
-    if (legend.current) observer.observe(legend.current);
+    if (header.current) observer.observe(header.current);
     return () => {
       viewport.removeEventListener('wheel', onWheel, true);
       observer.disconnect();
@@ -293,7 +298,7 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
       chart.current = null;
       redraw.current = () => {};
     };
-  }, [traces, sampleRate, sampleCount, timeMax, validRate, updateHover, grid, horizontalPan.activeRef, horizontalPan.stop, sections, cancelDrag]);
+  }, [traces, sampleRate, sampleCount, timeMax, validRate, updateHover, grid, horizontalPan.activeRef, horizontalPan.stop, sections, showSectionTimeline, cancelDrag]);
 
   useEffect(() => {
     selectedRef.current = selected;
@@ -428,7 +433,8 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
   const allVisible = available.length > 0 && available.every((signal) => selected.includes(signal.id));
 
   return <div ref={workspace} className="signal-workspace">
-      <div ref={legend} className="signal-legend" role="group" aria-label="Signals">
+    <div ref={header} className="signal-chart-header">
+      <div className="signal-legend" role="group" aria-label="Signals">
         {testSelector ?? <span className="signal-test-name">{testName}</span>}
         {traces.map((signal) => {
           const visible = selected.includes(signal.id);
@@ -445,6 +451,9 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
         </button>
         <SignalDrawingTools drawing={drawing} onScreenshot={screenshot} busy={capturing} disabled={!sampleCount} />
       </div>
+      {showSectionTimeline && !!sections?.length && <SectionTimeline sections={sections}
+        start={timeWindow[0] / 100 * timeMax} end={timeWindow[1] / 100 * timeMax} left={grid.left} right={grid.right} />}
+    </div>
       <div className={`signal-chart-viewport${panning ? ' is-panning' : ''}${drawing.mode === 'eraser' ? ' is-erasing' : ''}${horizontalPan.anchor ? ' is-horizontal-scrolling' : ''}`}
         onPointerDownCapture={beginSelection} onPointerMoveCapture={moveSelection} onPointerUpCapture={endSelection}
         onPointerCancel={cancelDrag} onLostPointerCapture={cancelDrag}

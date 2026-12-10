@@ -16,6 +16,36 @@
   flex-wrap: wrap;
   gap: 4px 8px;
 }
+.signal-chart-header { position: absolute; inset: 12px 0 auto; z-index: 3; pointer-events: none; }
+.signal-chart-header .signal-legend { position: relative; inset: auto; margin: 0 56px 0 20px; pointer-events: auto; }
+.signal-section-timeline {
+  display: grid;
+  gap: 3px;
+  margin-top: 8px;
+  max-height: 120px;
+  overflow: auto;
+  scrollbar-width: none;
+  pointer-events: auto;
+  font-size: 11px;
+  line-height: 16px;
+}
+.signal-section-row { position: relative; height: 24px; overflow: hidden; border-radius: 4px; }
+.signal-section-bar {
+  position: absolute;
+  inset-block: 0;
+  border: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #244c85;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.signal-section-label { position: absolute; top: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.signal-section-range { position: absolute; bottom: 2px; height: 5px; border-radius: 3px; background: #aac8f5; }
+.signal-section-bar:is(:hover, :focus-visible) .signal-section-range { background: #4582d3; }
+.signal-section-bar:focus-visible { outline: 1px solid #3976c7; outline-offset: -1px; }
 .signal-test-name { max-width: 160px; margin-right: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #667085; font-size: 12px; }
 .signal-test-name.is-anomalous { color: #cf1322; }
 .signal-test-selector { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; padding: 4px 6px; margin-right: 12px; border: 0; border-radius: 4px; background: transparent; color: #667085; font: inherit; font-size: 12px; cursor: pointer; }
