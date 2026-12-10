@@ -33,6 +33,13 @@ export async function signalScreenshot(chart: EChartsType, workspace: HTMLElemen
     label: text(element.lastElementChild!), swatch: rect(element.firstElementChild!),
     color: getComputedStyle(element.firstElementChild!).backgroundColor, active: element.getAttribute('aria-pressed') === 'true',
   }));
+  const timeline = workspace.querySelector('.signal-section-timeline');
+  const timelineBounds = timeline && rect(timeline);
+  const bars = [...(timeline?.querySelectorAll('.signal-section-bar') ?? [])].flatMap((element) => {
+    const label = element.querySelector('.signal-section-label');
+    const range = element.querySelector('.signal-section-range');
+    return label && range ? [{ ...rect(range), label: text(label), color: getComputedStyle(range).backgroundColor }] : [];
+  });
   const readout = workspace.querySelector('.signal-measurement-readout');
   const card = readout ? { ...rect(readout), labels: [...readout.querySelectorAll('strong, [aria-label="Point A"], [aria-label="Point B"], dt, dd')].map(text) } : undefined;
   const timeRange = workspace.querySelector('.signal-time-range');
@@ -58,6 +65,23 @@ export async function signalScreenshot(chart: EChartsType, workspace: HTMLElemen
     drawText(label);
     if (!active) { context.fillRect(label.x, label.y + label.height / 2, label.width, 1); }
   });
+  if (timelineBounds) {
+    context.save();
+    context.beginPath();
+    context.rect(timelineBounds.x, timelineBounds.y, timelineBounds.width, timelineBounds.height);
+    context.clip();
+    for (const { x, y, width, height, label, color } of bars) {
+      context.fillStyle = color;
+      context.fillRect(x, y, width, height);
+      context.save();
+      context.beginPath();
+      context.rect(label.x, label.y, label.width, label.height);
+      context.clip();
+      drawText(label);
+      context.restore();
+    }
+    context.restore();
+  }
   if (card) {
     context.fillStyle = '#fffffff2';
     context.strokeStyle = '#d5e5ff';
