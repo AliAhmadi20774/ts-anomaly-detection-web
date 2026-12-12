@@ -130,7 +130,7 @@ def section_report(task):
         return result
     settings = analysis.settings_snapshot
     section = settings["section"]
-    rate = analysis.source_sample_rate_hz
+    rate = analysis.test_run.sample_rate_hz
     result.update(
         start_time_s=section["start_sample"] / rate, end_time_s=section["end_sample"] / rate,
         model={key: settings["model"][key] for key in ("algorithm_key", "version")},
@@ -157,14 +157,15 @@ def section_report(task):
 
 def serial_report_tasks(job, device_run_id):
     return with_task_labels(job.items.filter(device_run_id=device_run_id)).select_related(
-        "analysis", "device_run__device_type",
+        "analysis__test_run", "device_run__device_type",
     ).order_by("position")
 
 
 def serial_report(job, device_run_id):
     """Return one serial's original signals and all saved section decisions.
 
-    Bindings, sample rates, bounds and thresholds come from execution snapshots.
+    Bindings, bounds and thresholds come from analysis snapshots; sample rates
+    come from the recorded test runs.
     Raw samples come from measurements. No model is invoked, and no checkpoint
     paths or internal failure diagnostics are exposed.
     """
@@ -183,7 +184,7 @@ def serial_report(job, device_run_id):
         group["sections"].append(section_report(task))
         analysis = getattr(task, "analysis", None)
         if analysis is not None:
-            group["sample_rate_hz"] = analysis.source_sample_rate_hz
+            group["sample_rate_hz"] = analysis.test_run.sample_rate_hz
             for binding in analysis.settings_snapshot["inputs"]:
                 signal_id = UUID(binding["signal_id"])
                 requirements[task.test_run_id].add(signal_id)

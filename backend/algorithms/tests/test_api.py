@@ -35,7 +35,7 @@ class AnalysisApiTests(APITestCase):
         timestamp = timezone.now()
         self.analysis = AnalysisRun.objects.create(
             test_run=self.test_run, config=self.config, model_version=version, threshold=2.5,
-            source_sample_rate_hz=1000, status="succeeded", started_at=timestamp, finished_at=timestamp,
+            status="succeeded", started_at=timestamp, finished_at=timestamp,
             settings_snapshot={"config_name": "Current", "section": {"name": "Start"},
                                "model": {"algorithm_key": "lstm_ae", "version": 1,
                                          "weights": {"file": "/private/model.bin"}},
@@ -61,6 +61,7 @@ class AnalysisApiTests(APITestCase):
         detail = self.client.get(self.detail_url)
         self.assertEqual(detail.status_code, 200)
         self.assertEqual((detail.data["window_count"], detail.data["anomaly_count"]), (3, 2))
+        self.assertEqual(detail.data["source_sample_rate_hz"], self.test_run.sample_rate_hz)
         self.assertNotIn("weights", detail.data["settings_snapshot"]["model"])
         self.assertIn("no-store", detail["Cache-Control"])
         windows = self.client.get(self.windows_url, {"page_size": 2})
@@ -149,7 +150,7 @@ class AnalysisApiTests(APITestCase):
         analysis_id = self.analysis.pk
         SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100, name="Changed configuration")
         TestSection.objects.filter(pk=self.config.section_id).update(name="Changed section")
-        TestRun.objects.filter(pk=self.test_run.pk).update(sample_rate_hz=500)
+        TestDefinition.objects.filter(pk=self.test_run.test_id).update(sample_rate_hz=500)
         detail = self.client.get(reverse("analysis-run-detail", args=[analysis_id]))
         windows = self.client.get(reverse("analysis-run-windows", args=[analysis_id]))
         self.assertEqual(detail.data["threshold"], 2.5)

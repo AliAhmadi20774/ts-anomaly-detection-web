@@ -88,7 +88,7 @@ class AnalysisRunTests(TransactionTestCase):
             self.test_run.pk, self.config.pk, self.version.pk,
         ))
         self.assertEqual(analysis.threshold, 2.5)
-        self.assertEqual(analysis.source_sample_rate_hz, 1000)
+        self.assertEqual(analysis.test_run.sample_rate_hz, 1000)
         self.assertEqual(list(analysis.windows.values_list("start_sample", "end_sample", "score", "status")), [
             (0, 2, 2.5, "normal"), (1, 3, 6.5, "anomaly"), (2, 4, 12.5, "anomaly"),
         ])
@@ -112,10 +112,10 @@ class AnalysisRunTests(TransactionTestCase):
         TestSection.objects.filter(pk=self.section.pk).update(name="Renamed", end_sample=100)
         ModelVersion.objects.filter(pk=self.version.pk).update(architecture_params={"hidden_size": 300})
         SignalDefinition.objects.filter(pk=self.signal.pk).update(name="Renamed signal")
-        TestRun.objects.filter(pk=self.test_run.pk).update(sample_rate_hz=500)
+        TestDefinition.objects.filter(pk=self.test_run.test_id).update(sample_rate_hz=500)
         analysis.refresh_from_db()
         self.assertEqual(analysis.settings_snapshot, snapshot)
-        self.assertEqual((analysis.threshold, analysis.source_sample_rate_hz), (2.5, 1000))
+        self.assertEqual((analysis.threshold, analysis.test_run.sample_rate_hz), (2.5, 1000))
         self.assertEqual([(w.start_time_s, w.end_time_s) for w in analysis.windows.all()], [
             (0, 0.002), (0.001, 0.003), (0.002, 0.004),
         ])
@@ -283,7 +283,7 @@ class AnalysisRunTests(TransactionTestCase):
             {"finished_at": None}, {"finished_at": analysis.started_at - timedelta(seconds=1)},
             {"threshold": -1}, {"threshold": float("nan")}, {"threshold": float("inf")},
             {"critical_threshold": 1}, {"critical_threshold": float("inf")}, {"critical_threshold": float("nan")},
-            {"source_sample_rate_hz": 0}, {"source_sample_rate_hz": float("inf")}, {"settings_snapshot": []},
+            {"settings_snapshot": []},
         ):
             with self.subTest(changes=changes), self.assertRaises(IntegrityError), transaction.atomic():
                 AnalysisRun.objects.filter(pk=analysis.pk).update(**changes)

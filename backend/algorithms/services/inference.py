@@ -314,7 +314,6 @@ def begin_analysis(test_run_id, config_id, *, batch_task_id=None) -> tuple[Analy
         batch_task_id=batch_task_id,
         test_run=test_run, config=config, model_version=config.model_version,
         threshold=config.threshold, critical_threshold=config.critical_threshold,
-        source_sample_rate_hz=test_run.sample_rate_hz,
         settings_snapshot=_settings_snapshot(config, bindings),
     )
     analysis.full_clean()

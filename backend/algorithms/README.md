@@ -313,14 +313,15 @@ for window in analysis.windows.all():
 
 `AnalysisRun` identifies the test run, configuration and model version, with
 `running`, `succeeded` or `failed` status and execution timestamps. It stores the
-applied threshold and original source sampling rate independently of live settings.
+applied thresholds independently of live settings.
 Its versioned `settings_snapshot` copies section bounds, model architecture/input
 specification/preprocessing, weights reference, ordered signal bindings, stride,
 batch size, algorithm-specific inference settings and scoring rule.
 
 `WindowResult` stores original sample bounds, the joint score and decision for
-each window. Times are derived from the analysis's saved rate, avoiding redundant
-time columns. Read historical settings from the saved fields/snapshot, rather
+each window. Times are derived from the sampling rate preserved on the recorded
+`TestRun`, so changing a test definition's rate does not affect earlier reports.
+Read historical settings from the saved fields/snapshot, rather
 than following mutable configuration or model metadata. Neither source arrays
 nor weights bytes are copied into the database.
 

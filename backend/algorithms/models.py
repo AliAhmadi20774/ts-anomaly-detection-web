@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from algorithms.runtimes.registry import validate_inference_params
 from algorithms.validators import (
-    InputSpecValidator, JsonObjectValidator, NonNegativeFiniteValidator, PositiveFiniteValidator,
+    InputSpecValidator, JsonObjectValidator, NonNegativeFiniteValidator,
     PreprocessingValidator,
 )
 
@@ -334,8 +334,7 @@ class BatchAnalysisTask(models.Model):
 class AnalysisRun(models.Model):
     """One analysis attempt, preserving the settings actually used at execution.
 
-    Foreign keys identify the original records. Historical interpretation uses
-    threshold, source_sample_rate_hz and settings_snapshot, never live settings.
+    Reports use saved thresholds and settings, and the rate recorded on TestRun.
     Create and finish runs through services.inference.run_analysis.
     """
 
@@ -353,7 +352,6 @@ class AnalysisRun(models.Model):
     model_version = models.ForeignKey(ModelVersion, on_delete=models.PROTECT, related_name="analysis_runs")
     threshold = models.FloatField(validators=[NonNegativeFiniteValidator()])
     critical_threshold = models.FloatField(null=True, blank=True, validators=[NonNegativeFiniteValidator()])
-    source_sample_rate_hz = models.FloatField(validators=[PositiveFiniteValidator()])
     settings_snapshot = models.JSONField(validators=[JsonObjectValidator()])
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.RUNNING)
     started_at = models.DateTimeField(default=timezone.now, editable=False)
@@ -376,7 +374,6 @@ class AnalysisRun(models.Model):
                 ),
                 name="analysis_runs_critical_order",
             ),
-            models.CheckConstraint(condition=models.Q(source_sample_rate_hz__gt=0, source_sample_rate_hz__lt=float("inf")), name="analysis_runs_rate_positive"),
             models.CheckConstraint(
                 condition=Exact(
                     models.Func("settings_snapshot", function="jsonb_typeof", output_field=models.CharField()),
@@ -433,8 +430,8 @@ class WindowResult(models.Model):
 
     @property
     def start_time_s(self) -> float:
-        return self.start_sample / self.analysis_run.source_sample_rate_hz
+        return self.start_sample / self.analysis_run.test_run.sample_rate_hz
 
     @property
     def end_time_s(self) -> float:
-        return self.end_sample / self.analysis_run.source_sample_rate_hz
+        return self.end_sample / self.analysis_run.test_run.sample_rate_hz

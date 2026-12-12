@@ -21,7 +21,7 @@ class AnalysisRunViewSet(RetrieveModelMixin, GenericViewSet):
     pagination_class = AnalysisPagination
 
     def get_queryset(self):
-        queryset = super().get_queryset().defer("error_message")
+        queryset = super().get_queryset().select_related("test_run").defer("error_message")
         if self.action == "windows":
             return queryset.defer("settings_snapshot")
         return queryset.annotate(

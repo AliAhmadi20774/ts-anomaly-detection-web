@@ -12,6 +12,7 @@ class AnalysisRunDetailSerializer(serializers.ModelSerializer):
     anomaly_count = serializers.IntegerField(read_only=True)
     error_message = serializers.SerializerMethodField()
     settings_snapshot = serializers.SerializerMethodField()
+    source_sample_rate_hz = serializers.FloatField(source="test_run.sample_rate_hz", read_only=True)
 
     class Meta:
         model = AnalysisRun
