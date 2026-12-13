@@ -99,7 +99,7 @@ class TestRunFilter(filters.FilterSet):
 
 
 class TestRunViewSet(ProtectedModelViewSet):
-    queryset = TestRun.objects.select_related("test", "recorded_by", "device_run__batch", "device_run__device_type")
+    queryset = TestRun.objects.select_related("test", "device_run__batch", "device_run__device_type")
     serializer_class = TestRunSerializer
     filterset_class = TestRunFilter
     search_fields = ["device_run__serial_number", "test__name", "device_run__device_type__name"]

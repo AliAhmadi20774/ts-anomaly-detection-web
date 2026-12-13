@@ -18,7 +18,7 @@ class SignalDataTests(TestCase):
         cls.runs = []
         for index in range(2):
             serial = DeviceRun.objects.create(batch=batch, device_type=device, serial_number=f"SN-{index}")
-            run = TestRun.objects.create(test=test, device_run=serial, recorded_by=user)
+            run = TestRun.objects.create(test=test, device_run=serial)
             cls.runs.append(run)
             for signal, samples in zip(cls.signals, ([1, 2, 3], [10, 20, 30], [99]), strict=True):
                 SignalTrace.objects.create(test_run=run, signal_definition=signal, samples=samples)

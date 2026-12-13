@@ -67,7 +67,7 @@ class ModelManagementApiTests(APITransactionTestCase):
         pressure = SignalDefinition.objects.create(test=test, name="Pressure")
         batch = MeasurementBatch.objects.create(recorded_by=self.admin)
         serial = DeviceRun.objects.create(batch=batch, device_type=device, serial_number="CHECKLIST")
-        run = TestRun.objects.create(test=test, device_run=serial, recorded_by=self.admin)
+        run = TestRun.objects.create(test=test, device_run=serial)
         SignalTrace.objects.create(test_run=run, signal_definition=current, samples=[1, 2, 3, 4])
         SignalTrace.objects.create(test_run=run, signal_definition=pressure, samples=[4, 3, 2, 1])
         section = self.client.post(reverse("test-section-list"), {

@@ -45,9 +45,13 @@ class TestRunApiTests(APITestCase):
     def test_server_assigns_recorder_and_sampling_snapshot(self) -> None:
         self.data.update({"recorded_by": self.reader.pk, "sample_rate_hz": 12, "device_type": str(uuid4())})
 
-        run = self.create_run()
+        response = self.client.post(self.url, self.data, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertNotIn("recorded_by", response.data)
+        self.assertNotIn("recorded_by_code", response.data)
+        run = TestRun.objects.get(pk=response.data["id"])
 
-        self.assertEqual(run.recorded_by, self.user)
+        self.assertEqual(run.device_run.batch.recorded_by, self.user)
         self.assertEqual(run.device_run.device_type, self.device)
         self.assertEqual(run.sample_rate_hz, 1000)
         self.assertEqual(run.created_at, run.device_run.batch.created_at)
@@ -100,7 +104,7 @@ class TestRunApiTests(APITestCase):
         self.assertEqual(response.data["device_serial_number"], "SN-002")
         self.assertEqual(run.device_run.serial_number, "SN-002")
         self.assertEqual(run.sample_rate_hz, 1000)
-        self.assertEqual(run.recorded_by, self.user)
+        self.assertEqual(run.device_run.batch.recorded_by, self.user)
 
         other_test = TestDefinition.objects.create(name="Other test", device_type=self.device, sample_rate_hz=500)
         response = self.client.patch(detail, {"test": str(other_test.pk)}, format="json")
@@ -123,7 +127,8 @@ class TestRunApiTests(APITestCase):
         self.assertEqual(response.data["count"], 2)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(response.data["results"][0]["device_serial_number"], "SN-001")
-        self.assertEqual(response.data["results"][0]["recorded_by_code"], "run-admin")
+        self.assertNotIn("recorded_by", response.data["results"][0])
+        self.assertNotIn("recorded_by_code", response.data["results"][0])
         self.assertEqual(self.client.get(self.url, {"search": "missing"}).data["count"], 0)
         self.assertEqual(self.client.delete(reverse("test-run-detail", args=[first.pk])).status_code, 204)
 

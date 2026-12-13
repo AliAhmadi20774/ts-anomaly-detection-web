@@ -44,7 +44,6 @@ class TestRunSerializer(serializers.ModelSerializer):
     device_serial_number = serializers.CharField(source="device_run.serial_number", max_length=128)
     device_type = serializers.UUIDField(source="device_run.device_type_id", read_only=True)
     device_type_name = serializers.CharField(source="device_run.device_type.name", read_only=True)
-    recorded_by_code = serializers.CharField(source="recorded_by.username", read_only=True)
     created_at = serializers.DateTimeField(source="device_run.batch.created_at", read_only=True)
     measurement_batch = serializers.UUIDField(source="device_run.batch_id", read_only=True)
 
@@ -52,12 +51,11 @@ class TestRunSerializer(serializers.ModelSerializer):
         model = TestRun
         fields = (
             "id", "test", "test_name", "device_run", "measurement_batch", "device_serial_number",
-            "device_type", "device_type_name", "sample_rate_hz", "executed_at", "recorded_by",
-            "recorded_by_code", "created_at",
+            "device_type", "device_type_name", "sample_rate_hz", "executed_at", "created_at",
             "flat_result_data", "source_operator_name",
         )
         read_only_fields = (
-            "id", "device_run", "measurement_batch", "device_type", "sample_rate_hz", "recorded_by", "created_at",
+            "id", "device_run", "measurement_batch", "device_type", "sample_rate_hz", "created_at",
             "source_operator_name",
         )
 
@@ -76,7 +74,7 @@ class TestRunSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def create(self, validated_data: dict) -> TestRun:
         device_data = validated_data.pop("device_run")
-        batch = MeasurementBatch.objects.create(recorded_by=validated_data["recorded_by"])
+        batch = MeasurementBatch.objects.create(recorded_by=validated_data.pop("recorded_by"))
         device_run = DeviceRun.objects.create(
             batch=batch, device_type_id=validated_data["test"].device_type_id, **device_data,
         )

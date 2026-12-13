@@ -143,7 +143,6 @@ class TestRun(models.Model):
     sample_rate_hz = models.FloatField(editable=False)
 
     executed_at = models.DateTimeField(default=timezone.now)
-    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="test_runs")
     flat_result_data = models.JSONField(null=True, blank=True, validators=[FlatResultDataValidator()])
     source_operator_name = models.CharField(max_length=255, blank=True)
 

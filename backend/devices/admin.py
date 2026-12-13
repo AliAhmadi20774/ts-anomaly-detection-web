@@ -59,12 +59,12 @@ class TestRunAdminForm(forms.ModelForm):
 @admin.register(TestRun)
 class TestRunAdmin(admin.ModelAdmin):
     form = TestRunAdminForm
-    list_display = ("device_serial_number", "test", "executed_at", "recorded_by")
+    list_display = ("device_serial_number", "test", "executed_at", "source_operator_name")
     list_filter = ("device_run__device_type",)
-    search_fields = ("device_run__serial_number", "test__name", "recorded_by__username")
+    search_fields = ("device_run__serial_number", "test__name", "source_operator_name")
     autocomplete_fields = ("test",)
-    readonly_fields = ("device_run", "sample_rate_hz", "recorded_by", "created_at")
-    list_select_related = ("test", "recorded_by", "device_run__batch", "device_run__device_type")
+    readonly_fields = ("device_run", "sample_rate_hz", "created_at")
+    list_select_related = ("test", "device_run__batch", "device_run__device_type")
     list_per_page = 50
 
     def get_readonly_fields(self, request, obj=None):
@@ -80,7 +80,6 @@ class TestRunAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change) -> None:
         if not change:
-            obj.recorded_by = request.user
             batch = MeasurementBatch.objects.create(recorded_by=request.user)
             obj.device_run = DeviceRun.objects.create(
                 batch=batch, device_type_id=obj.test.device_type_id, serial_number=form.cleaned_data["device_serial_number"],

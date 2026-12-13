@@ -100,7 +100,6 @@ class DatImportService:
                 test=definition,
                 device_run=devices[device_key],
                 executed_at=executed_at,
-                recorded_by=user,
                 flat_result_data=test.get("flat_result_data"),
                 source_operator_name=test["operator_name"] or "",
             )

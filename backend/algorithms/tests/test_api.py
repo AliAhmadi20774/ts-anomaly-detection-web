@@ -20,7 +20,7 @@ class AnalysisApiTests(APITestCase):
         definition = TestDefinition.objects.create(name="Test", device_type=device, sample_rate_hz=1000)
         batch = MeasurementBatch.objects.create(recorded_by=self.admin)
         serial = DeviceRun.objects.create(batch=batch, device_type=device, serial_number="API-001")
-        self.test_run = TestRun.objects.create(test=definition, device_run=serial, recorded_by=self.admin)
+        self.test_run = TestRun.objects.create(test=definition, device_run=serial)
         algorithm, _ = Algorithm.objects.get_or_create(key="lstm_ae", defaults={"name": "LSTM Autoencoder"})
         version = ModelVersion.objects.create(
             algorithm=algorithm, version=1, architecture_params={"hidden_size": 2, "num_layers": 1, "dropout": 0},

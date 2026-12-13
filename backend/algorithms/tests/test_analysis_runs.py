@@ -44,7 +44,7 @@ class AnalysisRunTests(TransactionTestCase):
         self.definition = TestDefinition.objects.create(name="Test", device_type=device, sample_rate_hz=1000)
         batch = MeasurementBatch.objects.create(recorded_by=user)
         serial = DeviceRun.objects.create(batch=batch, device_type=device, serial_number="HISTORY-001")
-        self.test_run = TestRun.objects.create(test=self.definition, device_run=serial, recorded_by=user)
+        self.test_run = TestRun.objects.create(test=self.definition, device_run=serial)
         self.signal = SignalDefinition.objects.create(test=self.definition, name="current_a")
         SignalTrace.objects.create(test_run=self.test_run, signal_definition=self.signal, samples=[1, 2, 3, 4])
         algorithm, _ = Algorithm.objects.get_or_create(key="lstm_ae", defaults={"name": "LSTM Autoencoder"})

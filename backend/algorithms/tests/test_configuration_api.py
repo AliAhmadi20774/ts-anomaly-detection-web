@@ -119,7 +119,7 @@ class ConfigurationApiTests(APITestCase):
         config_id = self.add_config(section_id, model).data["id"]
         batch = MeasurementBatch.objects.create(recorded_by=self.admin)
         serial = DeviceRun.objects.create(batch=batch, device_type=self.test.device_type, serial_number="TEST-1")
-        TestRun.objects.create(test=self.test, device_run=serial, recorded_by=self.admin)
+        TestRun.objects.create(test=self.test, device_run=serial)
         job = create_batch_job(batch.pk, [self.test.pk], self.admin)
         section_url = reverse("test-section-detail", args=[section_id])
         config_url = reverse("section-configuration-detail", args=[config_id])

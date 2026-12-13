@@ -53,10 +53,10 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.runs = []
         for index in range(2):
             serial = DeviceRun.objects.create(batch=self.batch, device_type=self.device, serial_number=f"SN-00{index + 1}")
-            run = TestRun.objects.create(test=self.test, device_run=serial, recorded_by=self.admin)
+            run = TestRun.objects.create(test=self.test, device_run=serial)
             SignalTrace.objects.create(test_run=run, signal_definition=self.signal, samples=[1, 2, 3, 4])
             self.runs.append(run)
-        TestRun.objects.create(test=self.other, device_run=self.runs[0].device_run, recorded_by=self.admin)
+        TestRun.objects.create(test=self.other, device_run=self.runs[0].device_run)
         algorithm, _ = Algorithm.objects.get_or_create(key="lstm_ae", defaults={"name": "LSTM Autoencoder"})
         version = ModelVersion.objects.create(
             algorithm=algorithm, version=1, architecture_params={"hidden_size": 2, "num_layers": 1, "dropout": 0},

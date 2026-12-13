@@ -50,7 +50,7 @@ class TestInferenceTests(TestCase):
         cls.definition = TestDefinition.objects.create(name="Test", device_type=device, sample_rate_hz=1000)
         batch = MeasurementBatch.objects.create(recorded_by=user)
         serial = DeviceRun.objects.create(batch=batch, device_type=device, serial_number="ANALYSIS-001")
-        cls.test_run = TestRun.objects.create(test=cls.definition, device_run=serial, recorded_by=user)
+        cls.test_run = TestRun.objects.create(test=cls.definition, device_run=serial)
         for name, samples in (("pressure", [10, 20, 30, 40, 50, 60]), ("temperature", [1, 2, 3, 4, 5, 6])):
             signal = SignalDefinition.objects.create(test=cls.definition, name=name)
             SignalTrace.objects.create(test_run=cls.test_run, signal_definition=signal, samples=samples)
