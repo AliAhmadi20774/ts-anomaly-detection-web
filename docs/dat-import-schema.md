@@ -3,7 +3,6 @@
 ```mermaid
 erDiagram
     User ||..o{ MeasurementBatch : records
-    User ||..o{ TestRun : records
     MeasurementBatch ||..o{ DeviceRun : contains
     DeviceRun ||..o{ TestRun : contains
     TestRun ||..o{ SignalTrace : contains
@@ -51,7 +50,6 @@ erDiagram
         uuid device_run_id FK
         float sample_rate_hz "Rate at the time of recording"
         datetime executed_at "Test time"
-        bigint recorded_by_id FK
         json flat_result_data "Optional results table"
         string source_operator_name
     }
