@@ -69,17 +69,18 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
 
   const hasActiveJob = history?.results.some((item) => isBatchActive(currentJob?.id === item.id ? currentJob : item))
     || (currentJob && isBatchActive(currentJob));
+  const selectedTestIds = allTests ? tests.map((test) => test.id) : testIds;
   const updateJob = useCallback((job: AnalysisJob) => {
     setCurrentJob(job);
     setHistory((current) => current ? { ...current, results: current.results.map((item) => item.id === job.id ? job : item) } : current);
   }, []);
   const start = async () => {
-    if (mutationLock.current || hasActiveJob || (!allTests && !testIds.length)) return;
+    if (mutationLock.current || hasActiveJob || !selectedTestIds.length) return;
     mutationLock.current = true;
     setStarting(true);
     setStartError(undefined);
     try {
-      const result = await analysisJobs.start(batchId, allTests ? null : testIds, images);
+      const result = await analysisJobs.start(batchId, selectedTestIds, images);
       if (mounted.current) { setSelectedId(result.id); setCurrentJob(result); }
     } catch (failure) {
       if (!mounted.current) return;
@@ -116,7 +117,7 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
               <Checkbox checked={images.generate_normal_images} disabled={starting || Boolean(hasActiveJob)}
                 onChange={({ target }) => setImages({ ...images, generate_normal_images: target.checked })}>Generate normal images</Checkbox>
               <Button aria-label="Run batch analysis" type="primary" icon={<ExperimentOutlined aria-hidden="true" />} loading={starting}
-                disabled={starting || optionsLoading || historyLoading || Boolean(historyError) || Boolean(hasActiveJob) || (!allTests && !testIds.length)}
+                disabled={starting || optionsLoading || historyLoading || Boolean(historyError) || Boolean(hasActiveJob) || !selectedTestIds.length}
                 onClick={() => void start()}>Run analysis</Button>
             </div>
           </div>}

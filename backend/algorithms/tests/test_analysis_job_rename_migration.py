@@ -15,7 +15,7 @@ class AnalysisJobRenameMigrationTests(TransactionTestCase):
         return MigrationExecutor(connection).loader.project_state([("algorithms", target)]).apps
 
     def test_rename_preserves_job_records_and_granted_permissions(self):
-        self.addCleanup(self.migrate, self.target)
+        self.addCleanup(call_command, "migrate", interactive=False, verbosity=0)
         old = self.migrate(self.previous)
         user = get_user_model().objects.create_user(username="analysis-job-migration")
         group = Group.objects.create(name="Analysis operators")

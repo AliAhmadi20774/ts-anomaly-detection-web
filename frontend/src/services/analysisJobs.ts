@@ -9,7 +9,6 @@ export interface BatchTestChoice {
 export interface AnalysisJob {
   id: string;
   batch: string;
-  all_tests: boolean;
   tests: BatchTestChoice[];
   status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted';
   created_at: string;
@@ -101,7 +100,7 @@ export const defaultBatchImageOptions: BatchImageOptions = {
   generate_normal_images: false,
 };
 
-export const batchTestLabel = (job: AnalysisJob) => job.all_tests ? 'All tests' : job.tests.map((test) => test.name).join(', ');
+export const batchTestLabel = (job: AnalysisJob) => job.tests.map((test) => test.name).join(', ') || 'No tests recorded';
 
 export const analysisJobs = {
   options: (batch: string, signal?: AbortSignal) =>
@@ -119,7 +118,7 @@ export const analysisJobs = {
     `/backend/api/analysis-jobs/${encodeURIComponent(id)}/image/?analysis=${encodeURIComponent(analysis)}`,
   pdf: (id: string, device_run: string, signal?: AbortSignal) =>
     apiRequest<Blob>(`/analysis-jobs/${id}/pdf/`, { params: { device_run }, responseType: 'blob', signal }),
-  start: (batch: string, tests: string[] | null, images = defaultBatchImageOptions) =>
+  start: (batch: string, tests: string[], images = defaultBatchImageOptions) =>
     apiRequest<AnalysisJob>('/analysis-jobs/', {
       method: 'POST',
       data: { batch, tests, ...images },

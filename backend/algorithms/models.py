@@ -268,7 +268,6 @@ class AnalysisJob(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     device_runs = models.ManyToManyField("devices.DeviceRun", through="AnalysisJobDeviceSelection", related_name="analysis_jobs")
     tests = models.ManyToManyField("devices.TestDefinition", through="AnalysisJobTestSelection", related_name="analysis_jobs")
-    all_tests = models.BooleanField(default=True)
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     generate_images = models.BooleanField(default=False)
     generate_normal_images = models.BooleanField(default=False)

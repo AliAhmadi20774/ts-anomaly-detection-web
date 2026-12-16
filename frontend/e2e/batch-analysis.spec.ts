@@ -12,11 +12,11 @@ async function mockBatchApi(page: Page, options: {
   let exists = Boolean(options.saved);
   let complete = Boolean(options.saved);
   const tests = [{ id: 'test-one', name: 'Current test' }, { id: 'test-two', name: 'Other test' }, { id: 'test-three', name: 'Third test' }];
-  let selectedTests: string[] | null = null;
+  let selectedTests = tests.map((test) => test.id);
   let release = () => {};
   const startGate = new Promise<void>((resolve) => { release = resolve; });
-  const job = () => ({ id: 'job-one', batch: 'batch', all_tests: selectedTests === null,
-    tests: tests.filter(({ id }) => !selectedTests || selectedTests.includes(id)), status: complete ? 'completed' : 'running',
+  const job = () => ({ id: 'job-one', batch: 'batch',
+    tests: tests.filter(({ id }) => selectedTests.includes(id)), status: complete ? 'completed' : 'running',
     generate_images: Boolean(options.images), generate_normal_images: false,
     created_at: '2026-11-22T07:00:00Z', total_count: 45, completed_count: complete ? 45 : 10, failed_count: 0, skipped_count: 2 });
   const paged = (results: unknown[], count = results.length) => ({ count, next: null, previous: null, results });
@@ -203,7 +203,7 @@ test('opens anomaly images in new tabs and remembers each opened image after rel
   await normals.check();
   await page.getByRole('button', { name: 'Run batch analysis' }).click();
   await expect.poll(() => api.posts.length).toBe(1);
-  expect(api.posts).toEqual([{ batch: 'batch', tests: null, generate_images: true, generate_normal_images: true }]);
+  expect(api.posts).toEqual([{ batch: 'batch', tests: ['test-one', 'test-two', 'test-three'], generate_images: true, generate_normal_images: true }]);
   api.finish();
   api.release();
   const first = page.getByRole('link', { name: 'Current test / Start / Current', exact: true });
@@ -347,7 +347,7 @@ test('runs all tests once, polls progress, reopens history and reviews filtered 
   api.release();
   await expect(drawer.getByText('10 / 45', { exact: true })).toBeVisible();
   await expect(run).toBeDisabled();
-  expect(api.posts).toEqual([{ batch: 'batch', tests: null, generate_images: true, generate_normal_images: false }]);
+  expect(api.posts).toEqual([{ batch: 'batch', tests: ['test-one', 'test-two', 'test-three'], generate_images: true, generate_normal_images: false }]);
   await expect.poll(() => api.requests.filter((url) => url.endsWith('/job-one/')).length).toBeGreaterThan(1);
   await drawer.getByRole('button', { name: 'Back to batch', exact: true }).click();
   api.finish();

@@ -47,6 +47,8 @@ def create_analysis_job(device_run_ids, test_ids, user, *, generate_images=False
     device_run_ids = {UUID(str(device_run_id)) for device_run_id in device_run_ids}
     if not device_run_ids:
         raise ValidationError({"device_runs": "Select at least one recorded device."})
+    if not test_ids:
+        raise ValidationError({"tests": "Select at least one test."})
     with transaction.atomic():
         device_runs = list(DeviceRun.objects.select_for_update().filter(pk__in=device_run_ids).order_by("pk"))
         if len(device_runs) != len(device_run_ids):
@@ -58,7 +60,7 @@ def create_analysis_job(device_run_ids, test_ids, user, *, generate_images=False
             raise AnalysisAlreadyRunning(active)
         plan, tests = plan_analysis(device_runs, test_ids, lock_definitions=True)
         job = AnalysisJob.objects.create(
-            all_tests=test_ids is None, requested_by=user,
+            requested_by=user,
             generate_images=generate_images, generate_normal_images=generate_normal_images,
         )
         AnalysisJobDeviceSelection.objects.bulk_create([

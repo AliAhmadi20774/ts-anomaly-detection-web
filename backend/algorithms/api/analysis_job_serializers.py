@@ -11,7 +11,7 @@ class AnalysisJobRequestSerializer(serializers.Serializer):
     generate_normal_images = serializers.BooleanField(default=False)
     batch = serializers.PrimaryKeyRelatedField(queryset=MeasurementBatch.objects.only("id"), pk_field=serializers.UUIDField())
     tests = serializers.ListField(
-        child=serializers.UUIDField(), required=False, allow_null=True, allow_empty=False,
+        child=serializers.UUIDField(), allow_empty=False,
     )
 
     def to_internal_value(self, data):
@@ -41,7 +41,7 @@ class AnalysisJobSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AnalysisJob
-        fields = ("id", "batch", "all_tests", "tests", "status", "generate_images", "generate_normal_images",
+        fields = ("id", "batch", "tests", "status", "generate_images", "generate_normal_images",
                   "created_at", "started_at", "finished_at",
                   "total_count", "completed_count", "failed_count", "skipped_count")
         read_only_fields = fields

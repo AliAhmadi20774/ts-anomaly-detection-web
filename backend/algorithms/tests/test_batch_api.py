@@ -79,7 +79,8 @@ class BatchAnalysisApiTests(APITransactionTestCase):
 
     def create_job(self, test=None):
         response = self.client.post(self.url, {
-            "batch": str(self.batch.pk), "tests": [str(test)] if test else None, "generate_images": False,
+            "batch": str(self.batch.pk), "tests": [str(test)] if test else [str(self.test.pk), str(self.other.pk)],
+            "generate_images": False,
         }, format="json")
         self.assertEqual(response.status_code, 202, response.data)
         self.assertEqual(response.data["status"], "queued")
@@ -121,7 +122,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual((detail.data["status"], detail.data["completed_count"], detail.data["total_count"]), ("completed", 4, 4))
         self.assertEqual(detail.data["batch"], str(self.batch.pk))
         self.assertEqual((detail.data["failed_count"], detail.data["skipped_count"]), (0, 2))
-        self.assertTrue(detail.data["all_tests"])
+        self.assertNotIn("all_tests", detail.data)
         self.assertEqual([test["id"] for test in detail.data["tests"]], [str(self.test.pk), str(self.other.pk)])
         self.assertEqual(AnalysisRun.objects.count(), 2)
         self.assertTrue(all(run.job_task_id for run in AnalysisRun.objects.all()))
@@ -257,7 +258,6 @@ class BatchAnalysisApiTests(APITransactionTestCase):
 
     def test_selected_test_and_available_choices_are_scoped_to_batch_device(self):
         job = self.create_job(self.test.pk)
-        self.assertFalse(job.all_tests)
         self.assertEqual(job.test_selections.get().test_name, "Current test")
         self.assertEqual(job.items.count(), 2)
         self.assertEqual(set(job.items.values_list("test_id", flat=True)), {self.test.pk})
@@ -272,7 +272,6 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         selected = [str(self.other.pk), str(self.test.pk)]
         response = self.client.post(self.url, {"batch": str(self.batch.pk), "tests": selected}, format="json")
         self.assertEqual(response.status_code, 202, response.data)
-        self.assertFalse(response.data["all_tests"])
         saved_tests = [{"id": str(self.test.pk), "name": "Current test"}, {"id": str(self.other.pk), "name": "Other test"}]
         self.assertEqual(response.data["tests"], saved_tests)
         job = AnalysisJob.objects.get(pk=response.data["id"])
@@ -286,7 +285,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
 
     def test_repeated_click_is_rejected_without_duplicate_plans(self):
         job = self.create_job()
-        duplicate = self.client.post(self.url, {"batch": str(self.batch.pk)}, format="json")
+        duplicate = self.client.post(self.url, {"batch": str(self.batch.pk), "tests": [str(self.test.pk)]}, format="json")
         self.assertEqual(duplicate.status_code, 409)
         self.assertEqual(duplicate.data["job_id"], str(job.pk))
         self.assertEqual((AnalysisJob.objects.count(), AnalysisJobTask.objects.count()), (1, 4))
@@ -448,11 +447,12 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(self.client.get(reverse("analysis-job-items", args=[job.pk])).status_code, 200)
 
     def test_invalid_post_fields_selection_and_missing_ids_are_rejected(self):
-        for data in ({}, {"batch": "bad"}, {"batch": str(uuid4())}, {"batch": str(self.batch.pk), "threshold": 0}, {"batch": str(self.batch.pk), "max_workers": 100}):
+        for data in ({}, {"batch": str(self.batch.pk)}, {"batch": "bad"}, {"batch": str(uuid4())},
+                     {"batch": str(self.batch.pk), "threshold": 0}, {"batch": str(self.batch.pk), "max_workers": 100}):
             self.assertEqual(self.client.post(self.url, data, format="json").status_code, 400)
         foreign_device = DeviceType.objects.create(name="Foreign")
         test = TestDefinition.objects.create(name="Foreign", device_type=foreign_device, sample_rate_hz=1000)
-        for selected in ([], ["not-a-uuid"], [str(uuid4())], [str(self.test.pk), str(test.pk)]):
+        for selected in (None, [], ["not-a-uuid"], [str(uuid4())], [str(self.test.pk), str(test.pk)]):
             with self.subTest(selected=selected):
                 response = self.client.post(self.url, {"batch": str(self.batch.pk), "tests": selected}, format="json")
                 self.assertEqual(response.status_code, 400, response.data)
@@ -462,7 +462,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
     def test_session_post_requires_csrf_and_history_is_readonly(self):
         client = APIClient(enforce_csrf_checks=True)
         client.force_login(self.admin)
-        payload = {"batch": str(self.batch.pk)}
+        payload = {"batch": str(self.batch.pk), "tests": [str(self.test.pk)]}
         self.assertEqual(client.post(self.url, payload, format="json").status_code, 403)
         client.get(reverse("auth-csrf"))
         response = client.post(self.url, payload, format="json", HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value)
@@ -473,7 +473,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
 
     def test_database_failure_returns_service_unavailable(self):
         with patch("algorithms.api.analysis_job_views.create_batch_job", side_effect=DatabaseError("Private connection diagnostic")), self.assertLogs("algorithms.api.analysis_job_views", level="ERROR"):
-            response = self.client.post(self.url, {"batch": str(self.batch.pk)}, format="json")
+            response = self.client.post(self.url, {"batch": str(self.batch.pk), "tests": [str(self.test.pk)]}, format="json")
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("Private", str(response.data))
 

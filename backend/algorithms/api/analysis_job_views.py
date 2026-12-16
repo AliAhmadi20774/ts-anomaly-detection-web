@@ -80,7 +80,7 @@ class AnalysisJobViewSet(ReadOnlyModelViewSet):
             serializer.is_valid(raise_exception=True)
             data = serializer.validated_data
             job = create_batch_job(
-                data["batch"].pk, data.get("tests"), request.user,
+                data["batch"].pk, data["tests"], request.user,
                 generate_images=data["generate_images"], generate_normal_images=data["generate_normal_images"],
             )
         except AnalysisAlreadyRunning as error:
