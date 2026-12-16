@@ -11,5 +11,4 @@ export default {
   'menu.serial-detail': 'Serial details',
   'menu.dat-preview': 'DAT file preview',
   'menu.users': 'Users',
-  'menu.backend-status': 'Backend connection',
 };

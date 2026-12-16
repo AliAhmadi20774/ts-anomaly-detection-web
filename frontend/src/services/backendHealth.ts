@@ -5,7 +5,7 @@ export interface BackendHealth {
 export async function getBackendHealth(
   signal?: AbortSignal,
 ): Promise<BackendHealth> {
-  const response = await fetch('/backend/health', { signal });
+  const response = await fetch('/backend/health', { signal, cache: 'no-store' });
 
   if (!response.ok) {
     throw new Error(`The API returned HTTP ${response.status}.`);

@@ -10,7 +10,7 @@ test('previews files for the selected device type', async ({ page }) => {
   await page.getByLabel('Personnel code', { exact: true }).fill(process.env.E2E_PERSONNEL_CODE || '');
   await page.getByLabel('Password', { exact: true }).fill(process.env.E2E_PASSWORD || '');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page).toHaveURL(/\/backend-status/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/serial-batches$/, { timeout: 30_000 });
   await page.goto('/dat-preview');
   await expect(page.locator('input[type="file"]')).toBeDisabled();
   await page.getByRole('combobox', { name: 'Device type' }).click();

@@ -21,7 +21,7 @@ test('manages device, test and signal definitions through the real API', async (
     await page.getByLabel('Personnel code', { exact: true }).fill(process.env.E2E_PERSONNEL_CODE || '');
     await page.getByLabel('Password', { exact: true }).fill(process.env.E2E_PASSWORD || '');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page).toHaveURL(/\/backend-status/);
+    await expect(page).toHaveURL(/\/serial-batches$/);
     await page.reload();
     await expect(page.getByRole('link', { name: /Device types$/ })).toBeVisible();
 

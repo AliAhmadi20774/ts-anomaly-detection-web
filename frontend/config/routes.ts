@@ -46,10 +46,7 @@ export default [
     path: '/users', name: 'users', icon: 'team',
     component: './Users', access: 'canViewUsers',
   },
-  {
-    path: '/backend-status', name: 'backend-status', icon: 'api',
-    component: './BackendStatus',
-  },
-  { path: '/', redirect: '/backend-status' },
+  { path: '/backend-status', redirect: '/', hideInMenu: true },
+  { path: '/', component: './Start', hideInMenu: true },
   { path: '/*', component: './exception/404' },
 ];

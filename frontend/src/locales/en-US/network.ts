@@ -1,6 +1,7 @@
 export default {
   'app.network.offline':
     'You are currently offline. Some features may be unavailable.',
+  'app.network.serverUnavailable': 'Can’t connect to the server.',
   'app.error.chunk.title': 'Failed to load page',
   'app.error.chunk.description.offline':
     'Your network connection has been lost. Please check your connection and reload.',

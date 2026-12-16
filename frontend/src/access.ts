@@ -15,3 +15,18 @@ export default function access(initialState: { currentUser?: CurrentUser } | und
       .every((permission) => hasPermission(user, permission)),
   };
 }
+
+const landingPages = [
+  ['canViewSerialBatches', '/serial-batches'],
+  ['canPreviewDat', '/dat-preview'],
+  ['canViewDeviceTypes', '/device-types'],
+  ['canViewTestDefinitions', '/test-definitions'],
+  ['canViewSignalDefinitions', '/signal-definitions'],
+  ['canViewModels', '/models'],
+  ['canViewUsers', '/users'],
+] as const;
+
+export function getLandingPath(user: CurrentUser): string | undefined {
+  const permissions = access({ currentUser: user });
+  return landingPages.find(([permission]) => permissions[permission])?.[1];
+}

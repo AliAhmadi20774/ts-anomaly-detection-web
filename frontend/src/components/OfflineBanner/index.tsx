@@ -1,6 +1,7 @@
 import { getIntl } from '@umijs/max';
 import { Alert } from 'antd';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { getBackendHealth } from '@/services/backendHealth';
 
 const subscribeOnlineStatus = (callback: () => void) => {
   window.addEventListener('online', callback);
@@ -21,7 +22,34 @@ const OfflineBanner: React.FC = () => {
     () => true,
   );
 
-  if (isOnline) return null;
+  const [serverUnavailable, setServerUnavailable] = useState(false);
+
+  useEffect(() => {
+    if (!isOnline) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+
+    const checkConnection = async () => {
+      try {
+        await getBackendHealth(controller.signal);
+        if (!controller.signal.aborted) setServerUnavailable(false);
+      } catch {
+        if (!controller.signal.aborted) setServerUnavailable(true);
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(checkConnection, 30_000);
+      }
+    };
+
+    void checkConnection();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [isOnline]);
+
+  if (isOnline && !serverUnavailable) return null;
+
+  const intl = getIntl();
 
   return (
     <Alert
@@ -36,11 +64,9 @@ const OfflineBanner: React.FC = () => {
         zIndex: 10,
         maxWidth: 480,
       }}
-      title={getIntl().formatMessage({
-        id: 'app.network.offline',
-        defaultMessage:
-          'You are currently offline. Some features may be unavailable.',
-      })}
+      title={isOnline
+        ? intl.formatMessage({ id: 'app.network.serverUnavailable', defaultMessage: 'Can’t connect to the server.' })
+        : intl.formatMessage({ id: 'app.network.offline', defaultMessage: 'You are currently offline. Some features may be unavailable.' })}
     />
   );
 };

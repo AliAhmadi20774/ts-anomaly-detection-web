@@ -10,6 +10,11 @@ import defaultSettings from '../config/defaultSettings';
 import { errorConfig } from './requestErrorConfig';
 
 const loginPath = '/user/login';
+const sidebarGroups = [
+  { key: 'workflow', name: 'Workflow', paths: ['/dat-preview', '/serial-batches'] },
+  { key: 'configuration', name: 'Configuration', paths: ['/device-types', '/test-definitions', '/signal-definitions', '/models'] },
+  { key: 'administration', name: 'Administration', paths: ['/users'] },
+];
 
 export async function getInitialState(): Promise<{
   settings?: Partial<LayoutSettings>;
@@ -33,6 +38,16 @@ export async function getInitialState(): Promise<{
 
 export const layout: RunTimeLayoutConfig = ({ initialState }) => ({
   ...initialState?.settings,
+  menu: { locale: true, ...initialState?.settings?.menu, type: 'group' },
+  postMenuData: (items = []) => {
+    const groupedPaths = new Set(sidebarGroups.flatMap(({ paths }) => paths));
+    const itemsByPath = new Map(items.map((item) => [item.path, item]));
+    const groups = sidebarGroups.flatMap(({ key, name, paths }) => {
+      const children = paths.map((path) => itemsByPath.get(path)).filter((item) => item !== undefined);
+      return children.length ? [{ key, name, children }] : [];
+    });
+    return [...groups, ...items.filter(({ path }) => !path || !groupedPaths.has(path))];
+  },
   menuItemRender: (item, dom) =>
     item.path ? <Link to={item.path}>{dom}</Link> : dom,
   actionsRender: false,

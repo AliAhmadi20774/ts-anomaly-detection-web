@@ -14,7 +14,7 @@ test('opens a batch, then its serial, test, and results', async ({ page, context
     await page.getByLabel('Personnel code', { exact: true }).fill(process.env.E2E_PERSONNEL_CODE || '');
     await page.getByLabel('Password', { exact: true }).fill(process.env.E2E_PASSWORD || '');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page).toHaveURL(/\/backend-status/, { timeout: 30_000 });
+    await expect(page).toHaveURL(/\/serial-batches$/, { timeout: 30_000 });
     csrfToken = (await context.cookies()).find((cookie) => cookie.name === 'csrftoken')?.value || '';
 
     let response = await context.request.post('/backend/api/device-types/', {

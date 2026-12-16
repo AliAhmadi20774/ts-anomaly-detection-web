@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import access from './access';
+import access, { getLandingPath } from './access';
 import type { CurrentUser } from './services/auth';
 
 const user: CurrentUser = {
@@ -35,5 +35,20 @@ describe('Django permissions', () => {
     } });
     expect(permissions.canViewSerialBatches).toBe(true);
     expect(permissions.canViewTestDefinitions).toBe(false);
+  });
+});
+
+describe('Default landing page', () => {
+  it('prefers Serial batches when several pages are available', () => {
+    expect(getLandingPath({ ...user, permissions: [...user.permissions, 'devices.view_measurementbatch'] }))
+      .toBe('/serial-batches');
+  });
+
+  it('chooses an allowed page when Serial batches is unavailable', () => {
+    expect(getLandingPath(user)).toBe('/test-definitions');
+  });
+
+  it('does not send users without permissions to protected pages', () => {
+    expect(getLandingPath({ ...user, permissions: [] })).toBeUndefined();
   });
 });
