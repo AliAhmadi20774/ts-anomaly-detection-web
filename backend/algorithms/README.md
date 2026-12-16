@@ -432,7 +432,7 @@ Leaving the page does not cancel execution.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /api/analysis-jobs/` | Queue `{ "batch": "<uuid>", "tests": null }` for all tests, or send a nonempty list of test-definition UUIDs; returns `202` and `Location`. |
+| `POST /api/analysis-jobs/` | Queue `{ "batch": "<uuid>", "tests": ["<test-definition-uuid>", ...] }`; returns `202` and `Location`. The UI fills the same list with every available test when **All tests** is checked. |
 | `GET /api/analysis-jobs/?batch=<uuid>` | Paginated history for an explicit batch. |
 | `GET /api/analysis-jobs/options/?batch=<uuid>` | Test choices belonging to the batch's device types, including missing expected tests. |
 | `GET /api/analysis-jobs/{id}/` | State and completed/failed/skipped item counts. |

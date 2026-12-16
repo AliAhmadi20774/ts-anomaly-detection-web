@@ -284,13 +284,13 @@ Clicking **Anomaly detection** opens the standalone full-page **Batch Anomaly Da
 1. **Queuing an Analysis Job (`AnalysisJob`, `AnalysisJobDeviceSelection`, `AnalysisJobTestSelection`, `AnalysisJobTask`)**:
    - On load, `/api/analysis-jobs/options/?batch={batchId}` calls `batch_test_definitions(batch)` to return all `TestDefinition`s belonging to any `DeviceType` present in the batch's `DeviceRun`s (even if some serials are missing a `TestRun` for one of those tests).
    - The user chooses:
-     - **All tests** (`tests: null`, `all_tests: true`) or specific tests (`tests: [<uuid>, ...]`, `all_tests: false`).
+     - **All tests** or specific tests. The checkbox selects every available test; either way, the UI sends a nonempty `tests: [<uuid>, ...]` list.
      - **Generate anomaly images** (`generate_images`, default `true` in UI/API).
      - **Generate normal images** (`generate_normal_images`, default `false`).
    - Clicking **Run analysis** sends `POST /api/analysis-jobs/`. `create_batch_job()` resolves the batch into device runs and passes them to `create_analysis_job()`:
      1. Locks the selected `DeviceRun` rows in ID order and rejects with HTTP `409` (returning `job_id`) if any selected device run already belongs to a queued or running job.
      2. Locks the selected `TestDefinition`s (`select_for_update()`) so sections/configs cannot change mid-planning.
-     3. Creates **`AnalysisJob`** (`status="queued"`, `requested_by`, `all_tests`, image flags) and stores its devices in **`AnalysisJobDeviceSelection`**.
+     3. Creates **`AnalysisJob`** (`status="queued"`, `requested_by`, image flags) and stores its devices in **`AnalysisJobDeviceSelection`**.
      4. Bulk-creates **`AnalysisJobTestSelection`** rows, capturing each selected `TestDefinition` and snapshotting its `test_name`.
      5. Plans tasks across the selected `DeviceRun`s (ordered by `serial_number`, `id`) and each chosen `TestDefinition` matching their device type (ordered by `name`, `id`):
         - No `TestRun` for `(serial, test)` → 1 **`AnalysisJobTask`** (`status="missing_test"`, `test_run=NULL`, `config=NULL`).
@@ -742,7 +742,6 @@ The schema is explicitly designed so editing definitions, sections, thresholds, 
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK, `default=uuid4`, non-editable | Unique identifier for the batch job. |
 | `requested_by_id` (`requested_by`) | `bigint` | FK → `AUTH_USER_MODEL`, `ON DELETE PROTECT`, required | Foreign key to the authenticated user who clicked **Run analysis**. |
-| `all_tests` | `boolean` | `default=True`, required | `true` when all test definitions for the selected device types were requested (`tests: null`); `false` when an explicit subset was chosen. |
 | `generate_images` | `boolean` | DB `default=False` (API/UI default `true`) | Enables generating and storing `AnalysisRun.image` PNG plots for successful **anomalous** sections. |
 | `generate_normal_images` | `boolean` | DB/API/UI `default=False` | Independently enables generating and storing `AnalysisRun.image` PNG plots for successful **normal** sections (omitted from the **Report → Images** table, stored privately on disk). |
 | `status` | `varchar(16)` | `default="queued"`, choices: `queued`, `running`, `completed`, `failed`, `interrupted` | Job state. `queued` → `running` when claimed by coordinator; `completed` when all tasks finish (even if individual tasks failed or were skipped); `failed` on fatal coordinator error; `interrupted` when `heartbeat_at` lease expires. |
