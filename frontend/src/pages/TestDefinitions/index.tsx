@@ -1,27 +1,45 @@
-import { PlusOutlined } from '@ant-design/icons';
+import { MoreOutlined, PlusOutlined } from '@ant-design/icons';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { ModalForm, PageContainer, ProFormSelect, ProFormDigit, ProFormText, ProTable } from '@ant-design/pro-components';
-import { useModel } from '@umijs/max';
-import { Alert, App, Button, Popconfirm, Space } from 'antd';
-import { useRef, useState } from 'react';
+import { Link, useModel } from '@umijs/max';
+import { Alert, App, Button, Dropdown, Space } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { FilterSearch, FilterSelect, ListFilters, listPagination, listTableDefaults } from '@/components/ListFilters';
 import { hasPermission } from '@/services/auth';
-import { type TestDefinition, type TestDefinitionInput, testDefinitions, deviceOptions } from '@/services/definitions';
+import { type DeviceType, type TestDefinition, type TestDefinitionInput, deviceOptions, testDefinitions } from '@/services/definitions';
+import { listAll } from '@/services/sectionConfiguration';
 import SectionsDrawer from './SectionsDrawer';
 
 export default function TestDefinitionsPage() {
   const { initialState } = useModel('@@initialState');
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const actionRef = useRef<ActionType | undefined>(undefined);
   const [editing, setEditing] = useState<TestDefinition>();
   const [sectionTest, setSectionTest] = useState<TestDefinition>();
   const [open, setOpen] = useState(false);
   const [loadError, setLoadError] = useState<string>();
+  const [deviceError, setDeviceError] = useState<string>();
+  const [devices, setDevices] = useState<DeviceType[]>([]);
+  const [device, setDevice] = useState<string>();
+  const [name, setName] = useState('');
   const user = initialState?.currentUser;
   const canViewParents = hasPermission(user, 'devices.view_devicetype');
   const canAdd = hasPermission(user, 'devices.add_testdefinition') && canViewParents;
   const canChange = hasPermission(user, 'devices.change_testdefinition');
   const canDelete = hasPermission(user, 'devices.delete_testdefinition');
   const canViewSections = hasPermission(user, 'algorithms.view_testsection');
+  const canViewSignals = hasPermission(user, 'devices.view_signaldefinition');
+
+  useEffect(() => {
+    if (!canViewParents) return;
+    const controller = new AbortController();
+    listAll<DeviceType>('/device-types/', {}, controller.signal).then(setDevices).catch(() => {
+      if (!controller.signal.aborted) setDeviceError('Could not load device types.');
+    });
+    return () => controller.abort();
+  }, [canViewParents]);
+
+  const selectedDevice = devices.find((item) => item.id === device);
 
   const remove = async (record: TestDefinition) => {
     try {
@@ -34,29 +52,38 @@ export default function TestDefinitionsPage() {
   };
 
   const columns: ProColumns<TestDefinition>[] = [
-    { title: 'Name', dataIndex: 'name', ellipsis: true },
-    { title: 'Device type', dataIndex: 'device_type_name', search: false },
+    { title: 'Test name', dataIndex: 'name', ellipsis: true },
+    { title: 'Device type', dataIndex: 'device_type_name', hideInTable: Boolean(selectedDevice) },
+    { title: 'Sample rate (Hz)', dataIndex: 'sample_rate_hz', align: 'right', width: 150 },
     {
-      title: 'Device type', dataIndex: 'device_type', valueType: 'select', hideInTable: true,
-      search: canViewParents ? undefined : false, request: ({ keyWords }) => deviceOptions(keyWords),
-      fieldProps: { showSearch: true, filterOption: false },
-    },
-    { title: 'Sample rate (Hz)', dataIndex: 'sample_rate_hz', search: false },
-    {
-      title: 'Actions', valueType: 'option', width: 220,
-      hideInTable: !canChange && !canDelete && !canViewSections,
+      title: 'Actions', valueType: 'option', width: 200,
+      hideInTable: !canChange && !canDelete && !canViewSections && !canViewSignals,
       render: (_, record) => (
         <Space>
           {canViewSections && <Button type="link" size="small" onClick={() => setSectionTest(record)}>Sections</Button>}
-          {canChange && <Button type="link" size="small" onClick={() => {
-            setEditing(record); setOpen(true);
-          }}>Edit</Button>}
-          {canDelete && <Popconfirm
-            title="Delete test definition?"
-            onConfirm={() => remove(record)} okText="Delete" okButtonProps={{ danger: true }}
-          >
-            <Button type="link" size="small" danger>Delete</Button>
-          </Popconfirm>}
+          {canViewSignals && <Link to={{
+            pathname: '/signal-definitions',
+            search: new URLSearchParams({ device_type: record.device_type, test: record.id }).toString(),
+          }}>Signals</Link>}
+          {(canChange || canDelete) && <Dropdown trigger={['click']} menu={{
+            items: [
+              ...(canChange ? [{ key: 'edit', label: 'Edit' }] : []),
+              ...(canDelete ? [{ key: 'delete', label: 'Delete', danger: true }] : []),
+            ],
+            onClick: ({ key }) => {
+              if (key === 'edit') {
+                setEditing(record);
+                setOpen(true);
+              } else if (key === 'delete') {
+                modal.confirm({
+                  title: 'Delete test definition?', content: record.name,
+                  onOk: () => remove(record), okText: 'Delete', okButtonProps: { danger: true },
+                });
+              }
+            },
+          }}>
+            <Button aria-label={`More actions for ${record.name}`} type="text" size="small" icon={<MoreOutlined />} />
+          </Dropdown>}
         </Space>
       ),
     },
@@ -64,17 +91,25 @@ export default function TestDefinitionsPage() {
 
   return (
     <PageContainer title="Test definitions" subTitle="Define tests and their sampling rates for each device type.">
-      {loadError && <Alert type="error" showIcon title={loadError} style={{ marginBottom: 16 }} />}
+      {[deviceError, loadError].filter(Boolean).map((error) => (
+        <Alert key={error} type="error" showIcon title={error} style={{ marginBottom: 16 }} />
+      ))}
       <ProTable<TestDefinition>
         actionRef={actionRef} columns={columns} rowKey="id"
-        search={{ labelWidth: 'auto', defaultCollapsed: false }}
-        options={{ density: false, fullScreen: false, setting: false }}
-        pagination={{ defaultPageSize: 20, showSizeChanger: true, pageSizeOptions: [20, 50, 100] }}
-        scroll={{ x: 760 }}
+        {...listTableDefaults}
+        params={{ device_type: device, name: name.trim() || undefined }}
+        headerTitle={<ListFilters>
+          <FilterSearch label="Search test name" value={name} onChange={setName} />
+          {canViewParents && <FilterSelect aria-label="Device type" placeholder="All device types" value={device}
+            options={devices.map((item) => ({ value: item.id, label: item.name }))}
+            onChange={setDevice} />}
+        </ListFilters>}
+        pagination={listPagination}
+        scroll={{ x: selectedDevice ? 500 : 640 }}
         request={async (params) => {
           setLoadError(undefined);
           const result = await testDefinitions.list({
-            page: params.current, page_size: params.pageSize, search: params.name, device_type: params.device_type,
+            page: params.current, page_size: params.pageSize, name: params.name, device_type: params.device_type,
           });
           return { data: result.results, success: true, total: result.count };
         }}
@@ -82,12 +117,12 @@ export default function TestDefinitionsPage() {
         toolBarRender={() => canAdd ? [
           <Button key="create" type="primary" icon={<PlusOutlined />} onClick={() => {
             setEditing(undefined); setOpen(true);
-          }}>New test definition</Button>,
+          }}>New test</Button>,
         ] : []}
       />
       {open && <ModalForm<TestDefinitionInput>
         title={editing ? 'Edit test definition' : 'New test definition'}
-        open={open} onOpenChange={setOpen} initialValues={editing}
+        open={open} onOpenChange={setOpen} initialValues={editing ?? { device_type: device }}
         modalProps={{ destroyOnHidden: true }}
         submitter={{ searchConfig: { submitText: 'Save', resetText: 'Cancel' } }}
         onFinish={async (values) => {
@@ -110,8 +145,8 @@ export default function TestDefinitionsPage() {
           rules={[{ required: true, message: 'Select a device type.' }]}
           fieldProps={{ 'aria-label': 'Device type', showSearch: true, filterOption: false, disabled: !canViewParents }}
           request={({ keyWords }) => {
-            const selected = editing
-              ? { value: editing.device_type, label: editing.device_type_name } : undefined;
+            const selected = editing ? { value: editing.device_type, label: editing.device_type_name }
+              : selectedDevice ? { value: selectedDevice.id, label: selectedDevice.name } : undefined;
             return canViewParents ? deviceOptions(keyWords, selected)
               : Promise.resolve(selected ? [selected] : []);
           }}

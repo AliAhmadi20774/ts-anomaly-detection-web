@@ -52,7 +52,7 @@ export const deviceTypes = {
 };
 
 export const testDefinitions = {
-  list: (params: ListParams = {}) =>
+  list: (params: ListParams & { name?: string } = {}) =>
     apiRequest<Page<TestDefinition>>('/test-definitions/', { params: { ...params } }),
   create: (data: TestDefinitionInput) =>
     apiRequest<TestDefinition>('/test-definitions/', { method: 'POST', data }),
@@ -62,7 +62,7 @@ export const testDefinitions = {
 };
 
 export const signalDefinitions = {
-  list: (params: ListParams = {}) =>
+  list: (params: ListParams & { name?: string } = {}) =>
     apiRequest<Page<SignalDefinition>>('/signal-definitions/', { params: { ...params } }),
   create: (data: SignalDefinitionInput) =>
     apiRequest<SignalDefinition>('/signal-definitions/', { method: 'POST', data }),

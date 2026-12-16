@@ -1,29 +1,25 @@
 import { PlusOutlined } from '@ant-design/icons';
-import type { ActionType, ProColumns, ProFormInstance } from '@ant-design/pro-components';
+import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { PageContainer, ProTable } from '@ant-design/pro-components';
 import { useModel } from '@umijs/max';
 import { Alert, App, Button, Popconfirm, Space, Tag } from 'antd';
 import { useRef, useState } from 'react';
+import { FilterSearch, FilterSelect, ListFilters, listPagination, listTableDefaults } from '@/components/ListFilters';
 import { type UserRecord, users } from '@/services/users';
 import { formatTehranDateTime } from '@/utils/dateTime';
 import ResetPasswordModal from './ResetPasswordModal';
 import UserFormModal from './UserFormModal';
 
-function parseBooleanFilter(value: unknown): boolean | undefined {
-  if (value === 'true' || value === true) return true;
-  if (value === 'false' || value === false) return false;
-  return undefined;
-}
-
 export default function UsersPage() {
   const { initialState } = useModel('@@initialState');
   const { message } = App.useApp();
   const actionRef = useRef<ActionType | undefined>(undefined);
-  const formRef = useRef<ProFormInstance | undefined>(undefined);
   const [editing, setEditing] = useState<UserRecord>();
   const [formOpen, setFormOpen] = useState(false);
   const [resetTarget, setResetTarget] = useState<UserRecord>();
   const [loadError, setLoadError] = useState<string>();
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState<'active' | 'inactive'>();
 
   const currentUser = initialState?.currentUser;
   const isSuperuser = Boolean(currentUser?.is_superuser);
@@ -169,22 +165,25 @@ export default function UsersPage() {
       {loadError && <Alert type="error" showIcon title={loadError} style={{ marginBottom: 16 }} />}
       <ProTable<UserRecord>
         actionRef={actionRef}
-        formRef={formRef}
         columns={columns}
         rowKey="id"
-        search={{ labelWidth: 'auto', defaultCollapsed: false, optionRender: false }}
-        form={{ onValuesChange: () => formRef.current?.submit() }}
-        debounceTime={300}
-        options={{ density: false, fullScreen: false, setting: false }}
-        pagination={{ defaultPageSize: 20, showSizeChanger: true, pageSizeOptions: [20, 50, 100] }}
+        {...listTableDefaults}
+        params={{ search: search.trim() || undefined, status }}
+        headerTitle={<ListFilters>
+          <FilterSearch label="Search personnel code or name" value={search} onChange={setSearch} />
+          <FilterSelect<'active' | 'inactive'> aria-label="User status" placeholder="All statuses" value={status}
+            options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]}
+            onChange={setStatus} />
+        </ListFilters>}
+        pagination={listPagination}
         scroll={{ x: 'max-content' }}
         request={async (params) => {
           setLoadError(undefined);
           const result = await users.list({
             page: params.current,
             page_size: params.pageSize,
-            search: params.username,
-            is_active: parseBooleanFilter(params.is_active),
+            search: params.search,
+            is_active: params.status === undefined ? undefined : params.status === 'active',
           });
           return { data: result.results, success: true, total: result.count };
         }}

@@ -4,6 +4,7 @@ import { ModalForm, PageContainer, ProFormText, ProTable } from '@ant-design/pro
 import { useModel } from '@umijs/max';
 import { Alert, App, Button, Popconfirm, Space } from 'antd';
 import { useRef, useState } from 'react';
+import { FilterSearch, ListFilters, listPagination, listTableDefaults } from '@/components/ListFilters';
 import { hasPermission } from '@/services/auth';
 import { type DeviceType, type DeviceTypeInput, deviceTypes } from '@/services/definitions';
 
@@ -14,6 +15,7 @@ export default function DeviceTypesPage() {
   const [editing, setEditing] = useState<DeviceType>();
   const [open, setOpen] = useState(false);
   const [loadError, setLoadError] = useState<string>();
+  const [name, setName] = useState('');
   const user = initialState?.currentUser;
   
   const canAdd = hasPermission(user, 'devices.add_devicetype');
@@ -57,9 +59,10 @@ export default function DeviceTypesPage() {
       {loadError && <Alert type="error" showIcon title={loadError} style={{ marginBottom: 16 }} />}
       <ProTable<DeviceType>
         actionRef={actionRef} columns={columns} rowKey="id"
-        search={{ labelWidth: 'auto', defaultCollapsed: false }}
-        options={{ density: false, fullScreen: false, setting: false }}
-        pagination={{ defaultPageSize: 20, showSizeChanger: true, pageSizeOptions: [20, 50, 100] }}
+        {...listTableDefaults}
+        params={{ name: name.trim() || undefined }}
+        headerTitle={<ListFilters><FilterSearch label="Search device type" value={name} onChange={setName} /></ListFilters>}
+        pagination={listPagination}
         scroll={{ x: 480 }}
         request={async (params) => {
           setLoadError(undefined);

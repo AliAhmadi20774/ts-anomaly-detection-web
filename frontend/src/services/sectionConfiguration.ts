@@ -42,7 +42,7 @@ export interface SectionConfiguration extends ConfigurationFields {
   inputs: { feature_name: string; signal: string; signal_name: string }[];
 }
 
-async function listAll<T>(path: string, filters: Record<string, string>, signal?: AbortSignal) {
+export async function listAll<T>(path: string, filters: Record<string, string>, signal?: AbortSignal) {
   const items: T[] = [];
   for (let page = 1; ; page += 1) {
     const result = await apiRequest<Page<T>>(path, {

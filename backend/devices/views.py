@@ -52,17 +52,36 @@ class DeviceTypeViewSet(ProtectedModelViewSet):
     serializer_class = DeviceTypeSerializer
 
 
+class TestDefinitionFilter(filters.FilterSet):
+    name = filters.CharFilter(lookup_expr="icontains")
+
+    class Meta:
+        model = TestDefinition
+        fields = ["device_type", "name"]
+
+
 class TestDefinitionViewSet(ProtectedModelViewSet):
     queryset = TestDefinition.objects.select_related("device_type")
     serializer_class = TestDefinitionSerializer
-    filterset_fields = ["device_type"]
+    filterset_class = TestDefinitionFilter
     search_fields = ["name", "device_type__name"]
+
+
+class SignalDefinitionFilter(filters.FilterSet):
+    device_type = filters.ModelChoiceFilter(
+        field_name="test__device_type", queryset=DeviceType.objects.all(),
+    )
+    name = filters.CharFilter(lookup_expr="icontains")
+
+    class Meta:
+        model = SignalDefinition
+        fields = ["device_type", "test", "name"]
 
 
 class SignalDefinitionViewSet(ProtectedModelViewSet):
     queryset = SignalDefinition.objects.select_related("test__device_type")
     serializer_class = SignalDefinitionSerializer
-    filterset_fields = ["test"]
+    filterset_class = SignalDefinitionFilter
     search_fields = ["name", "test__name", "test__device_type__name"]
 
 

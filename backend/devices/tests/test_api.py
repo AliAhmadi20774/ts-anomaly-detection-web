@@ -167,6 +167,13 @@ class DefinitionApiTests(APITestCase):
         self.assertEqual(
             [item["id"] for item in response.data["results"]], [str(self.test.id)]
         )
+        for name, expected in (("TEST1", [str(self.test.id)]), ("device1", [])):
+            with self.subTest(name=name):
+                response = self.client.get(reverse("test-definition-list"), {
+                    "device_type": str(self.device.id), "name": name,
+                })
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual([item["id"] for item in response.data["results"]], expected)
         response = self.client.get(reverse("signal-definition-list"), {
             "test": str(self.other_test.id),
         })
@@ -181,6 +188,26 @@ class DefinitionApiTests(APITestCase):
                 "device_type": "invalid",
             }).status_code, 400,
         )
+
+    def test_signal_filters_combine_device_test_and_name(self) -> None:
+        second_test = TestDefinition.objects.create(
+            name="signal1 check", device_type=self.device, sample_rate_hz=1000,
+        )
+        second_signal = SignalDefinition.objects.create(name="signal10", test=second_test)
+        SignalDefinition.objects.create(name="unrelated", test=second_test)
+        url = reverse("signal-definition-list")
+
+        response = self.client.get(url, {"device_type": self.device.id, "name": "SIGNAL1"})
+        self.assertEqual(response.status_code, 200)
+        self.assertCountEqual(
+            [item["id"] for item in response.data["results"]],
+            [str(self.signal.id), str(second_signal.id)],
+        )
+        response = self.client.get(url, {
+            "device_type": self.device.id, "test": second_test.id, "name": "SIGNAL1",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["id"] for item in response.data["results"]], [str(second_signal.id)])
 
     def test_protected_delete_returns_conflict(self) -> None:
         for route, identifier in (

@@ -1,20 +1,37 @@
 import type { ProColumns } from '@ant-design/pro-components';
-import { PageContainer, ProFormSelect, ProTable } from '@ant-design/pro-components';
+import { PageContainer, ProTable } from '@ant-design/pro-components';
 import { Link, useModel } from '@umijs/max';
-import { Alert, Input, Space } from 'antd';
-import { useState } from 'react';
-import { type MeasurementBatch, measurementBatches } from '@/services/measurementBatches';
-import { formatTehranDateTime } from '@/utils/dateTime';
+import { Alert } from 'antd';
+import { useEffect, useState } from 'react';
+import { FilterSearch, FilterSelect, ListFilters, listPagination, listTableDefaults } from '@/components/ListFilters';
 import { hasPermission } from '@/services/auth';
-import { deviceOptions } from '@/services/definitions';
+import type { DeviceType } from '@/services/definitions';
+import { type MeasurementBatch, measurementBatches } from '@/services/measurementBatches';
+import { listAll } from '@/services/sectionConfiguration';
+import { formatTehranDateTime } from '@/utils/dateTime';
 
 export default function SerialBatchesPage() {
   const [loadError, setLoadError] = useState<string>();
+  const [deviceError, setDeviceError] = useState<string>();
+  const [devices, setDevices] = useState<DeviceType[]>([]);
   const [deviceType, setDeviceType] = useState<string>();
   const [serialSearch, setSerialSearch] = useState('');
-  const [current, setCurrent] = useState(1);
   const { initialState } = useModel('@@initialState');
   const canViewDevices = hasPermission(initialState?.currentUser, 'devices.view_devicetype');
+
+  useEffect(() => {
+    if (!canViewDevices) return;
+
+    const controller = new AbortController();
+    listAll<DeviceType>('/device-types/', {}, controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setDevices(items);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setDeviceError('Could not load device types.');
+      });
+    return () => controller.abort();
+  }, [canViewDevices]);
 
   const columns: ProColumns<MeasurementBatch>[] = [
     { title: 'Received at', dataIndex: 'created_at', search: false,
@@ -29,22 +46,28 @@ export default function SerialBatchesPage() {
 
   return (
     <PageContainer title="Serial batches" subTitle="Select a batch to browse its serial numbers and tests.">
+      {deviceError && <Alert type="error" showIcon title={deviceError} style={{ marginBottom: 16 }} />}
       {loadError && <Alert type="error" showIcon title={loadError} style={{ marginBottom: 16 }} />}
       <ProTable<MeasurementBatch>
-        rowKey="id" columns={columns} search={false}
-        params={{ device_type: deviceType, search: serialSearch }}
-        options={{ density: false, fullScreen: false, setting: false }}
-        pagination={{ current, onChange: setCurrent, defaultPageSize: 20, showSizeChanger: true, pageSizeOptions: [20, 50, 100] }}
-        toolBarRender={() => [<Space key="filters" wrap>
-          {canViewDevices && <ProFormSelect noStyle
-          placeholder="All device types" debounceTime={300} request={({ keyWords }) => deviceOptions(keyWords)}
-          fieldProps={{ 'aria-label': 'Filter by device type', style: { width: 220 }, allowClear: true,
-            showSearch: true, filterOption: false, value: deviceType,
-            onChange: (value: string | undefined) => { setCurrent(1); setDeviceType(value); } }}
-          />}
-          <Input.Search aria-label="Search serial number" placeholder="Search serial number" allowClear
-            style={{ width: 220 }} onSearch={(value) => { setCurrent(1); setSerialSearch(value.trim()); }} />
-        </Space>]}
+        {...listTableDefaults}
+        rowKey="id"
+        columns={columns}
+        params={{ device_type: deviceType, search: serialSearch.trim() || undefined }}
+        pagination={listPagination}
+        headerTitle={(
+          <ListFilters>
+            <FilterSearch label="Search serial number" value={serialSearch} onChange={setSerialSearch} />
+            {canViewDevices && (
+              <FilterSelect
+                aria-label="Device type"
+                placeholder="All device types"
+                value={deviceType}
+                options={devices.map((device) => ({ value: device.id, label: device.name }))}
+                onChange={setDeviceType}
+              />
+            )}
+          </ListFilters>
+        )}
         request={async (params) => {
           setLoadError(undefined);
           const result = await measurementBatches.list({ page: params.current, page_size: params.pageSize,
