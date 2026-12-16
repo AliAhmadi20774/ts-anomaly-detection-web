@@ -10,8 +10,8 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 import torch
 
-from algorithms.batch.jobs import create_batch_job
-from algorithms.models import Algorithm, BatchAnalysisRun, ModelArtifact, ModelVersion, TestSection
+from algorithms.analysis_jobs.jobs import create_batch_job
+from algorithms.models import Algorithm, AnalysisJob, ModelArtifact, ModelVersion, TestSection
 from algorithms.runtimes.lstm_ae import LSTMArchitecture, LSTMAutoencoder
 from devices.models import DeviceRun, DeviceType, MeasurementBatch, SignalDefinition, TestDefinition, TestRun
 
@@ -125,10 +125,10 @@ class ConfigurationApiTests(APITestCase):
         config_url = reverse("section-configuration-detail", args=[config_id])
         self.assertEqual(self.client.patch(section_url, {"name": "Blocked"}, format="json").status_code, 409)
         self.assertEqual(self.add_section(test=str(self.other.pk)).status_code, 201)
-        job.status = BatchAnalysisRun.Status.RUNNING
+        job.status = AnalysisJob.Status.RUNNING
         job.save(update_fields=["status"])
         self.assertEqual(self.client.patch(config_url, {"threshold": 0.4}, format="json").status_code, 409)
-        job.status = BatchAnalysisRun.Status.COMPLETED
+        job.status = AnalysisJob.Status.COMPLETED
         job.save(update_fields=["status"])
         self.assertEqual(self.client.patch(config_url, {"threshold": 0.4}, format="json").status_code, 200)
         self.assertEqual(self.client.delete(config_url).status_code, 409)

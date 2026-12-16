@@ -13,7 +13,7 @@ from uuid import UUID
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import close_old_connections, connections, transaction
 
-from algorithms.models import AnalysisRun, BatchAnalysisTask, SectionModelConfig, SectionModelInput
+from algorithms.models import AnalysisRun, AnalysisJobTask, SectionModelConfig, SectionModelInput
 from algorithms.preprocessing.windowing import SampleWindow
 from algorithms.services.inference import (
     AnalysisResult, PreparedSection, begin_analysis, load_reconstruction_model, predict_windows,
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
-class BatchAnalysisItem:
+class PlannedAnalysisTask:
     """One section/configuration result, or an explicitly unassessed test."""
 
     serial_number: str
@@ -39,13 +39,13 @@ class BatchAnalysisItem:
     analysis_run_id: UUID | None = None
     status: Literal["pending", "succeeded", "failed", "missing_test", "unconfigured"] = "pending"
     error_message: str = ""
-    batch_task_id: UUID | None = None
+    job_task_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class BatchAnalysisResult:
     batch_id: UUID
-    items: tuple[BatchAnalysisItem, ...]
+    items: tuple[PlannedAnalysisTask, ...]
 
     @property
     def succeeded(self) -> int:
@@ -65,9 +65,10 @@ def batch_test_definitions(batch):
     return TestDefinition.objects.filter(device_type_id__in=device_types)
 
 
-def _plan(batch: MeasurementBatch, test_ids, *, lock_definitions=False) -> tuple[list[BatchAnalysisItem], list[TestDefinition]]:
-    serials = list(DeviceRun.objects.filter(batch=batch).order_by("serial_number", "id"))
-    definitions = batch_test_definitions(batch)
+def plan_analysis(
+    device_runs: list[DeviceRun], test_ids, *, lock_definitions=False,
+) -> tuple[list[PlannedAnalysisTask], list[TestDefinition]]:
+    definitions = TestDefinition.objects.filter(device_type_id__in={device.device_type_id for device in device_runs})
     if test_ids is not None:
         test_ids = {UUID(str(test_id)) for test_id in test_ids}
         if not test_ids:
@@ -79,14 +80,14 @@ def _plan(batch: MeasurementBatch, test_ids, *, lock_definitions=False) -> tuple
         definitions = list(definitions.order_by("name", "pk"))
     definition_ids = [test.pk for test in definitions]
     if test_ids is not None and test_ids != set(definition_ids):
-        raise ValidationError("Each selected test must belong to a device type in this batch.")
+        raise ValidationError("Each selected test must belong to a selected device type.")
     tests_by_device = defaultdict(list)
     for definition in definitions:
         tests_by_device[definition.device_type_id].append(definition.pk)
 
     runs = defaultdict(list)
     for serial_id, definition_id, run_id in TestRun.objects.filter(
-        device_run__batch=batch, test_id__in=definition_ids,
+        device_run_id__in=[device.pk for device in device_runs], test_id__in=definition_ids,
     ).order_by("executed_at", "id").values_list("device_run_id", "test_id", "id"):
         runs[serial_id, definition_id].append(run_id)
     configs = defaultdict(list)
@@ -96,9 +97,9 @@ def _plan(batch: MeasurementBatch, test_ids, *, lock_definitions=False) -> tuple
         configs[definition_id].append(config_id)
 
     items = []
-    for serial in serials:
+    for serial in sorted(device_runs, key=lambda device: (device.serial_number, device.pk)):
         for definition_id in tests_by_device[serial.device_type_id]:
-            item = BatchAnalysisItem(serial.serial_number, serial.pk, definition_id)
+            item = PlannedAnalysisTask(serial.serial_number, serial.pk, definition_id)
             test_runs = runs[serial.pk, definition_id]
             if not test_runs:
                 items.append(replace(item, status="missing_test"))
@@ -110,7 +111,7 @@ def _plan(batch: MeasurementBatch, test_ids, *, lock_definitions=False) -> tuple
     return items, definitions
 
 
-def _load_signal_data(items: list[BatchAnalysisItem]) -> SignalData:
+def _load_signal_data(items: list[PlannedAnalysisTask]) -> SignalData:
     """Snapshot the union of required inputs once, before processing sections."""
     try:
         close_old_connections()
@@ -147,7 +148,7 @@ class _ImageSelection:
 @dataclass(slots=True)
 class _SectionTask:
     index: int
-    item: BatchAnalysisItem
+    item: PlannedAnalysisTask
     analysis: AnalysisRun
     prepared: PreparedSection
     failed: bool = False
@@ -210,12 +211,12 @@ def _score_chunks(loaded, inference_params, chunks: list[_WindowChunk], images: 
 
 def _begin_task(index, item, report) -> _SectionTask | None:
     try:
-        if item.batch_task_id is not None and not BatchAnalysisTask.objects.filter(
-            pk=item.batch_task_id, status="pending", job__status="running",
+        if item.job_task_id is not None and not AnalysisJobTask.objects.filter(
+            pk=item.job_task_id, status="pending", job__status="running",
         ).update(status="running"):
             report(index, replace(item, status="failed", error_message="This batch task is no longer active."))
             return None
-        analysis, prepared = begin_analysis(item.test_run_id, item.config_id, batch_task_id=item.batch_task_id)
+        analysis, prepared = begin_analysis(item.test_run_id, item.config_id, job_task_id=item.job_task_id)
         return _SectionTask(index, item, analysis, prepared)
     except (ValidationError, ObjectDoesNotExist):
         report(index, replace(item, status="failed", error_message="The selected test or configuration is unavailable or invalid."))
@@ -304,20 +305,21 @@ def run_batch_analysis(
     if not transaction.get_autocommit():
         raise RuntimeError("run_batch_analysis must be called outside a database transaction.")
     batch = MeasurementBatch.objects.get(pk=batch_id)
-    items, _ = _plan(batch, None if test_id is None else [test_id])
-    return execute_batch_plan(batch.pk, items, max_workers=max_workers, model_cache=model_cache,
-                              on_progress=on_progress, generate_images=generate_images,
-                              generate_normal_images=generate_normal_images)
+    items, _ = plan_analysis(list(batch.devices.all()), None if test_id is None else [test_id])
+    results = execute_analysis_plan(items, max_workers=max_workers, model_cache=model_cache,
+                                 on_progress=on_progress, generate_images=generate_images,
+                                 generate_normal_images=generate_normal_images)
+    return BatchAnalysisResult(batch.pk, results)
 
 
-def execute_batch_plan(
-    batch_id: UUID, items: list[BatchAnalysisItem], *, max_workers: int,
+def execute_analysis_plan(
+    items: list[PlannedAnalysisTask], *, max_workers: int,
     model_cache: ModelCache = shared_model_cache,
     on_progress: Callable[[int, int], None] | None = None,
-    on_item_finished: Callable[[BatchAnalysisItem], None] | None = None,
+    on_item_finished: Callable[[PlannedAnalysisTask], None] | None = None,
     generate_images: bool = False,
     generate_normal_images: bool = False,
-) -> BatchAnalysisResult:
+) -> tuple[PlannedAnalysisTask, ...]:
     """Execute an already planned batch; persistence callbacks must succeed."""
     groups = defaultdict(list)
     completed = 0
@@ -338,7 +340,7 @@ def execute_batch_plan(
     progress()
     worker_count = min(max_workers, len(groups))
     if worker_count == 0:
-        return BatchAnalysisResult(batch_id, tuple(items))
+        return tuple(items)
     images = _ImageSelection(anomalous=generate_images, normal=generate_normal_images)
     with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="batch-analysis") as executor:
         loading = executor.submit(_load_signal_data, items)
@@ -378,4 +380,4 @@ def execute_batch_plan(
                 on_item_finished(item)
             completed += 1
             progress()
-    return BatchAnalysisResult(batch_id, tuple(items))
+    return tuple(items)

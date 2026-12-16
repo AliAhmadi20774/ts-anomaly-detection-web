@@ -1,7 +1,7 @@
 import { FilePdfOutlined } from '@ant-design/icons';
 import { App, Button } from 'antd';
 import { useState } from 'react';
-import { batchAnalyses } from '@/services/batchAnalyses';
+import { analysisJobs } from '@/services/analysisJobs';
 import { downloadFile } from '@/utils/testReport';
 
 export default function SerialPdfButton({ jobId, deviceId, serialNumber }: {
@@ -13,7 +13,7 @@ export default function SerialPdfButton({ jobId, deviceId, serialNumber }: {
     if (busy) return;
     setBusy(true);
     try {
-      const pdf = await batchAnalyses.pdf(jobId, deviceId);
+      const pdf = await analysisJobs.pdf(jobId, deviceId);
       downloadFile(pdf, `${serialNumber}-anomaly-report.pdf`);
     } catch (error) {
       message.error(error instanceof Error ? error.message : 'Could not download the PDF report.');

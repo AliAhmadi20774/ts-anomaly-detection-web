@@ -255,8 +255,8 @@ class SectionModelInput(models.Model):
         return self.feature_name
 
 
-class BatchAnalysisRun(models.Model):
-    """A durable request to analyze an imported batch, independently of HTTP."""
+class AnalysisJob(models.Model):
+    """A durable request to analyze selected device runs, independently of HTTP."""
 
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
@@ -266,8 +266,8 @@ class BatchAnalysisRun(models.Model):
         INTERRUPTED = "interrupted", "Interrupted"
 
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
-    batch = models.ForeignKey("devices.MeasurementBatch", on_delete=models.PROTECT, related_name="analysis_jobs")
-    tests = models.ManyToManyField("devices.TestDefinition", through="BatchAnalysisTestSelection", related_name="analysis_jobs")
+    device_runs = models.ManyToManyField("devices.DeviceRun", through="AnalysisJobDeviceSelection", related_name="analysis_jobs")
+    tests = models.ManyToManyField("devices.TestDefinition", through="AnalysisJobTestSelection", related_name="analysis_jobs")
     all_tests = models.BooleanField(default=True)
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     generate_images = models.BooleanField(default=False)
@@ -279,32 +279,37 @@ class BatchAnalysisRun(models.Model):
     heartbeat_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        db_table = "batch_analysis_runs"
+        db_table = "analysis_jobs"
         ordering = ["-created_at", "-id"]
         indexes = [
-            models.Index(fields=["batch", "-created_at"], name="batch_analysis_created_idx"),
-            models.Index(fields=["status", "created_at"], name="batch_analysis_queue_idx"),
+            models.Index(fields=["status", "created_at"], name="analysis_job_queue_idx"),
         ]
         constraints = [
-            models.UniqueConstraint(
-                fields=["batch"], condition=models.Q(status__in=["queued", "running"]), name="batch_analysis_one_active",
-            ),
-            models.CheckConstraint(condition=models.Q(status__in=["queued", "running", "completed", "failed", "interrupted"]), name="batch_analysis_status_valid"),
+            models.CheckConstraint(condition=models.Q(status__in=["queued", "running", "completed", "failed", "interrupted"]), name="analysis_job_status_valid"),
         ]
 
 
-class BatchAnalysisTestSelection(models.Model):
-    job = models.ForeignKey(BatchAnalysisRun, on_delete=models.CASCADE, related_name="test_selections")
+class AnalysisJobDeviceSelection(models.Model):
+    job = models.ForeignKey(AnalysisJob, on_delete=models.CASCADE, related_name="device_selections")
+    device_run = models.ForeignKey("devices.DeviceRun", on_delete=models.PROTECT)
+
+    class Meta:
+        db_table = "analysis_job_device_selections"
+        constraints = [models.UniqueConstraint(fields=["job", "device_run"], name="analysis_job_device_unique")]
+
+
+class AnalysisJobTestSelection(models.Model):
+    job = models.ForeignKey(AnalysisJob, on_delete=models.CASCADE, related_name="test_selections")
     test = models.ForeignKey("devices.TestDefinition", on_delete=models.PROTECT)
     test_name = models.TextField()
 
     class Meta:
-        db_table = "batch_analysis_test_selections"
+        db_table = "analysis_job_test_selections"
         ordering = ["test_name", "test_id"]
-        constraints = [models.UniqueConstraint(fields=["job", "test"], name="batch_analysis_test_unique")]
+        constraints = [models.UniqueConstraint(fields=["job", "test"], name="analysis_job_test_unique")]
 
 
-class BatchAnalysisTask(models.Model):
+class AnalysisJobTask(models.Model):
     """One planned section, or a missing/unconfigured test."""
 
     class Status(models.TextChoices):
@@ -317,7 +322,7 @@ class BatchAnalysisTask(models.Model):
         INTERRUPTED = "interrupted", "Interrupted"
 
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
-    job = models.ForeignKey(BatchAnalysisRun, on_delete=models.CASCADE, related_name="items")
+    job = models.ForeignKey(AnalysisJob, on_delete=models.CASCADE, related_name="items")
     position = models.PositiveIntegerField()
     device_run = models.ForeignKey("devices.DeviceRun", on_delete=models.PROTECT)
     test = models.ForeignKey("devices.TestDefinition", on_delete=models.PROTECT)
@@ -327,11 +332,11 @@ class BatchAnalysisTask(models.Model):
     error_message = models.CharField(max_length=255, blank=True)
 
     class Meta:
-        db_table = "batch_analysis_tasks"
+        db_table = "analysis_job_tasks"
         ordering = ["position"]
         constraints = [
-            models.UniqueConstraint(fields=["job", "position"], name="batch_analysis_task_position"),
-            models.CheckConstraint(condition=models.Q(status__in=["pending", "running", "succeeded", "failed", "missing_test", "unconfigured", "interrupted"]), name="batch_analysis_task_status"),
+            models.UniqueConstraint(fields=["job", "position"], name="analysis_job_task_position"),
+            models.CheckConstraint(condition=models.Q(status__in=["pending", "running", "succeeded", "failed", "missing_test", "unconfigured", "interrupted"]), name="analysis_job_task_status"),
         ]
 
 
@@ -348,8 +353,8 @@ class AnalysisRun(models.Model):
         FAILED = "failed", "Failed"
 
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
-    batch_task = models.OneToOneField(
-        BatchAnalysisTask, on_delete=models.PROTECT, related_name="analysis", null=True, blank=True,
+    job_task = models.OneToOneField(
+        AnalysisJobTask, on_delete=models.PROTECT, related_name="analysis", null=True, blank=True,
     )
     test_run = models.ForeignKey("devices.TestRun", on_delete=models.PROTECT, related_name="analysis_runs")
     config = models.ForeignKey(SectionModelConfig, on_delete=models.PROTECT, related_name="analysis_runs")

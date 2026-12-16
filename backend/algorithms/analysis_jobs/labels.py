@@ -2,11 +2,11 @@ from django.db.models import F, OuterRef, Subquery, TextField, Value
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Coalesce
 
-from algorithms.models import BatchAnalysisTestSelection
+from algorithms.models import AnalysisJobTestSelection
 
 
 def with_task_test_name(tasks):
-    selected = BatchAnalysisTestSelection.objects.filter(
+    selected = AnalysisJobTestSelection.objects.filter(
         job_id=OuterRef("job_id"), test_id=OuterRef("test_id"),
     ).order_by()
     return tasks.annotate(test_name=Coalesce(

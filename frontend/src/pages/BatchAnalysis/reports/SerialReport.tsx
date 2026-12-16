@@ -3,7 +3,7 @@ import { history, useLocation, useModel, useParams } from '@umijs/max';
 import { Alert, Button, Spin } from 'antd';
 import { useEffect, useState } from 'react';
 import { hasPermission } from '@/services/auth';
-import { batchAnalyses, type SerialReport as Report } from '@/services/batchAnalyses';
+import { analysisJobs, type SerialReport as Report } from '@/services/analysisJobs';
 import ReportChart from './ReportChart';
 import SerialPdfButton from './SerialPdfButton';
 import useTestData from '@/hooks/useTestData';
@@ -16,7 +16,7 @@ export default function SerialReportPage() {
   const user = initialState?.currentUser;
   const location = useLocation();
   const requestedTest = new URLSearchParams(location.search).get('test');
-  const canView = ['devices.view_measurementbatch', 'algorithms.view_batchanalysisrun', 'algorithms.view_batchanalysistask',
+  const canView = ['devices.view_measurementbatch', 'algorithms.view_analysisjob', 'algorithms.view_analysisjobtask',
     'algorithms.view_analysisrun', 'algorithms.view_windowresult', 'devices.view_testrun', 'devices.view_signaltrace']
     .every((permission) => hasPermission(user, permission));
   const { getSignals } = useTestData(deviceId, canView);
@@ -30,9 +30,9 @@ export default function SerialReportPage() {
     const controller = new AbortController();
     setReport(undefined);
     setError(undefined);
-    batchAnalyses.detail(jobId, controller.signal).then((job) => {
+    analysisJobs.detail(jobId, controller.signal).then((job) => {
       if (job.batch !== batchId) throw new Error('This report does not belong to the selected batch.');
-      return batchAnalyses.report(jobId, deviceId, controller.signal);
+      return analysisJobs.report(jobId, deviceId, controller.signal);
     }).then((result) => {
       if (controller.signal.aborted) return;
       setReport(result);

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from django.db.models import Case, CharField, Count, Exists, F, Func, OuterRef, Subquery, Value, When
 
-from algorithms.batch.labels import task_section_name, with_task_labels
+from algorithms.analysis_jobs.labels import task_section_name, with_task_labels
 from algorithms.models import WindowResult
 from algorithms.services.signal_data import SignalData
 from devices.models import DeviceRun, SignalTrace
@@ -16,7 +16,7 @@ def report_serials(job, *, sort="serial"):
     """A serial is normal only when every planned analysis has scored windows."""
     tasks = job.items.filter(device_run_id=OuterRef("pk"))
     unassessed = tasks.annotate(
-        has_windows=Exists(WindowResult.objects.filter(analysis_run__batch_task_id=OuterRef("pk"))),
+        has_windows=Exists(WindowResult.objects.filter(analysis_run__job_task_id=OuterRef("pk"))),
     ).exclude(status="succeeded", has_windows=True)
     anomalous = tasks.filter(status="succeeded", analysis__windows__status="anomaly")
     serials = DeviceRun.objects.filter(pk__in=job.items.values("device_run_id")).annotate(
@@ -50,8 +50,8 @@ def serial_summaries(job, serials):
     images = defaultdict(list)
     image_failures = defaultdict(int)
     tasks = with_task_labels(job.items.filter(device_run_id__in=[serial.pk for serial in serials])).annotate(
-        has_windows=Exists(WindowResult.objects.filter(analysis_run__batch_task_id=OuterRef("pk"))),
-        has_anomaly=Exists(WindowResult.objects.filter(analysis_run__batch_task_id=OuterRef("pk"), status="anomaly")),
+        has_windows=Exists(WindowResult.objects.filter(analysis_run__job_task_id=OuterRef("pk"))),
+        has_anomaly=Exists(WindowResult.objects.filter(analysis_run__job_task_id=OuterRef("pk"), status="anomaly")),
     ).values("device_run_id", "test_id", "test_name", "section_name", "config_name", "config_id", "status", "has_windows", "has_anomaly",
              "analysis__id", "analysis__image", "analysis__image_error")
     for task in tasks:

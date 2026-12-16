@@ -13,7 +13,7 @@ describe('Django permissions', () => {
       canAdmin: false, canViewDeviceTypes: false,
       canViewTestDefinitions: true, canViewSignalDefinitions: false,
       canViewSerialBatches: false,
-      canViewBatchAnalyses: false,
+      canViewAnalysisJobs: false,
       canViewUsers: false,
       canPreviewDat: false,
     });

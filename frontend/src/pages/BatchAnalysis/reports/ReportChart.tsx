@@ -1,6 +1,6 @@
 import { Alert, Button, Spin } from 'antd';
 import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from 'react';
-import type { ReportTest } from '@/services/batchAnalyses';
+import type { ReportTest } from '@/services/analysisJobs';
 import type { SignalTraceData } from '@/services/testRuns';
 import type { SignalSection } from '@/components/SignalChart';
 import '@/components/SignalChart/style.css';

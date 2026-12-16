@@ -1,6 +1,6 @@
 import { CheckOutlined } from '@ant-design/icons';
 import { useState } from 'react';
-import { batchAnalyses, type ReportSerial } from '@/services/batchAnalyses';
+import { analysisJobs, type ReportSerial } from '@/services/analysisJobs';
 
 export default function ImageLinks({ jobId, images, opened, markOpened }: {
   jobId: string; images: ReportSerial['images']; opened: Set<string>; markOpened: (id: string) => void;
@@ -15,7 +15,7 @@ export default function ImageLinks({ jobId, images, opened, markOpened }: {
     const fullLabel = `${image.test_name} / ${image.section_name} / ${image.config_name}`;
     const shortLabel = `${image.test_name} / ${image.section_name}`;
     const viewed = opened.has(image.analysis_id);
-    return <a key={image.analysis_id} href={batchAnalyses.imageUrl(jobId, image.analysis_id)}
+    return <a key={image.analysis_id} href={analysisJobs.imageUrl(jobId, image.analysis_id)}
       target="_blank" rel="noopener noreferrer" aria-label={fullLabel}
       className={`batch-report-image-link${viewed ? ' is-opened' : ''}`}
       title={`${fullLabel} - ${viewed ? 'Opened' : 'Not opened'}`}

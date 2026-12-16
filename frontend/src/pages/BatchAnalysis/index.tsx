@@ -2,7 +2,7 @@ import { ArrowLeftOutlined, ExperimentOutlined, ReloadOutlined } from '@ant-desi
 import { history, useModel, useParams } from '@umijs/max';
 import { Alert, Button, Checkbox, Empty, Pagination, Select, Spin } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type BatchAnalysisJob, type BatchTestChoice, batchAnalyses, batchTestLabel, defaultBatchImageOptions } from '@/services/batchAnalyses';
+import { type AnalysisJob, type BatchTestChoice, analysisJobs, batchTestLabel, defaultBatchImageOptions } from '@/services/analysisJobs';
 import { type CurrentUser, hasPermission } from '@/services/auth';
 import { ApiError } from '@/services/client';
 import type { Page } from '@/services/definitions';
@@ -13,7 +13,7 @@ import './results.css';
 import './index.css';
 
 function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser }) {
-  const canRun = ['algorithms.add_batchanalysisrun', 'algorithms.view_batchanalysistask', 'algorithms.add_analysisrun',
+  const canRun = ['algorithms.add_analysisjob', 'algorithms.view_analysisjobtask', 'algorithms.add_analysisrun',
     'algorithms.view_analysisrun', 'algorithms.view_sectionmodelconfig', 'devices.view_testrun'].every((permission) => hasPermission(user, permission));
   const [tests, setTests] = useState<BatchTestChoice[]>([]);
   const [allTests, setAllTests] = useState(true);
@@ -21,12 +21,12 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
   const [images, setImages] = useState(defaultBatchImageOptions);
   const [optionsLoading, setOptionsLoading] = useState(canRun);
   const [optionsError, setOptionsError] = useState<string>();
-  const [history, setHistory] = useState<Page<BatchAnalysisJob>>();
+  const [history, setHistory] = useState<Page<AnalysisJob>>();
   const [historyPage, setHistoryPage] = useState(1);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string>();
   const [selectedId, setSelectedId] = useState<string>();
-  const [currentJob, setCurrentJob] = useState<BatchAnalysisJob>();
+  const [currentJob, setCurrentJob] = useState<AnalysisJob>();
   const [refresh, setRefresh] = useState(0);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string>();
@@ -42,7 +42,7 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
     if (!canRun) return () => controller.abort();
     setOptionsLoading(true);
     setOptionsError(undefined);
-    batchAnalyses.options(batchId, controller.signal).then((result) => {
+    analysisJobs.options(batchId, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
       setTests(result.tests);
       const available = new Set(result.tests.map((test) => test.id));
@@ -57,7 +57,7 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
     const controller = new AbortController();
     setHistoryLoading(true);
     setHistoryError(undefined);
-    batchAnalyses.history(batchId, historyPage, controller.signal).then((result) => {
+    analysisJobs.history(batchId, historyPage, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
       setHistory(result);
       setSelectedId((current) => current ?? result.results[0]?.id);
@@ -69,7 +69,7 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
 
   const hasActiveJob = history?.results.some((item) => isBatchActive(currentJob?.id === item.id ? currentJob : item))
     || (currentJob && isBatchActive(currentJob));
-  const updateJob = useCallback((job: BatchAnalysisJob) => {
+  const updateJob = useCallback((job: AnalysisJob) => {
     setCurrentJob(job);
     setHistory((current) => current ? { ...current, results: current.results.map((item) => item.id === job.id ? job : item) } : current);
   }, []);
@@ -79,7 +79,7 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
     setStarting(true);
     setStartError(undefined);
     try {
-      const result = await batchAnalyses.start(batchId, allTests ? null : testIds, images);
+      const result = await analysisJobs.start(batchId, allTests ? null : testIds, images);
       if (mounted.current) { setSelectedId(result.id); setCurrentJob(result); }
     } catch (failure) {
       if (!mounted.current) return;
@@ -101,7 +101,7 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
     {canRun && <>
       {optionsError ? <Alert type="error" showIcon title={optionsError} action={<Button size="small" onClick={() => setRefresh((value) => value + 1)}>Retry</Button>} />
         : !optionsLoading && tests.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No test definitions for this batch" />
-          : <div className="batch-analysis-run-controls">
+          : <div className="analysis-job-controls">
             <div className="batch-analysis-test-controls">
               <Checkbox checked={allTests} disabled={starting || optionsLoading || Boolean(hasActiveJob)}
                 onChange={({ target }) => setAllTests(target.checked)}>All tests</Checkbox>
@@ -133,7 +133,7 @@ function BatchWorkspace({ batchId, user }: { batchId: string; user: CurrentUser 
     <Pagination current={historyPage} pageSize={50} total={history?.count ?? 0} size="small" simple hideOnSinglePage
       onChange={(page) => { setHistoryPage(page); setSelectedId(undefined); setCurrentJob(undefined); }} />
     {selectedId && <BatchJobResults key={selectedId} id={selectedId} batchId={batchId} refresh={refresh} onUpdate={updateJob}
-      canViewItems={hasPermission(user, 'algorithms.view_batchanalysistask')} canViewAnalysis={hasPermission(user, 'algorithms.view_analysisrun')}
+      canViewItems={hasPermission(user, 'algorithms.view_analysisjobtask')} canViewAnalysis={hasPermission(user, 'algorithms.view_analysisrun')}
       canViewWindows={hasPermission(user, 'algorithms.view_windowresult')}
       canViewReport={['algorithms.view_analysisrun', 'algorithms.view_windowresult', 'devices.view_testrun', 'devices.view_signaltrace']
         .every((permission) => hasPermission(user, permission))} />}
@@ -144,7 +144,7 @@ export default function BatchAnalysisPage() {
   const { batchId } = useParams<{ batchId: string }>();
   const { initialState } = useModel('@@initialState');
   const user = initialState?.currentUser;
-  const canView = hasPermission(user, 'devices.view_measurementbatch') && hasPermission(user, 'algorithms.view_batchanalysisrun');
+  const canView = hasPermission(user, 'devices.view_measurementbatch') && hasPermission(user, 'algorithms.view_analysisjob');
   const [batch, setBatch] = useState<MeasurementBatch>();
   const [error, setError] = useState<string>();
   useEffect(() => {

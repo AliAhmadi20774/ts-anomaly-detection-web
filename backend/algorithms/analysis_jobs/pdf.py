@@ -18,7 +18,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Image, LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
-from algorithms.batch.reports import section_report, serial_report_tasks
+from algorithms.analysis_jobs.reports import section_report, serial_report_tasks
 
 
 _font_lock = Lock()

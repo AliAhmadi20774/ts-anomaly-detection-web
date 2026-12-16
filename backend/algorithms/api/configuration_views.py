@@ -7,7 +7,7 @@ from rest_framework.viewsets import ReadOnlyModelViewSet
 from algorithms.api.configuration_serializers import (
     ModelVersionOptionSerializer, SectionModelConfigSerializer, TestSectionSerializer,
 )
-from algorithms.models import BatchAnalysisRun, BatchAnalysisTask, SectionModelConfig, TestSection
+from algorithms.models import AnalysisJob, AnalysisJobTask, SectionModelConfig, TestSection
 from algorithms.services.model_versions import ready_model_versions
 from devices.models import TestDefinition
 from devices.permissions import ModelPermissions
@@ -22,8 +22,8 @@ class ConfigurationInUse(APIException):
 
 def lock_test(test_id):
     definition = get_object_or_404(TestDefinition.objects.select_for_update(), pk=test_id)
-    if BatchAnalysisTask.objects.filter(
-        test=definition, job__status__in=(BatchAnalysisRun.Status.QUEUED, BatchAnalysisRun.Status.RUNNING),
+    if AnalysisJobTask.objects.filter(
+        test=definition, job__status__in=(AnalysisJob.Status.QUEUED, AnalysisJob.Status.RUNNING),
     ).exists():
         raise ConfigurationInUse()
     return definition

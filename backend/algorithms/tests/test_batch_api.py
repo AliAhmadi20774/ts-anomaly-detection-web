@@ -17,10 +17,10 @@ from rest_framework.test import APIClient, APITransactionTestCase
 import torch
 from pypdf import PdfReader
 
-from algorithms.batch.jobs import interrupt_stale_jobs, process_next_job
+from algorithms.analysis_jobs.jobs import AnalysisAlreadyRunning, create_analysis_job, interrupt_stale_jobs, process_next_job
 from algorithms.services.model_cache import model_cache
 from algorithms.models import (
-    Algorithm, AnalysisRun, BatchAnalysisRun, BatchAnalysisTask, ModelVersion,
+    Algorithm, AnalysisRun, AnalysisJob, AnalysisJobTask, ModelVersion,
     SectionModelConfig, SectionModelInput, TestSection, WindowResult,
 )
 from devices.models import DeviceRun, DeviceType, MeasurementBatch, SignalDefinition, SignalTrace, TestDefinition, TestRun
@@ -70,7 +70,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         )
         SectionModelInput.objects.create(config=self.config, feature_name="current_a", signal=self.signal)
         self.runtime = SimpleNamespace(algorithm_key="lstm_ae", features=("current_a",), predict=self.predict)
-        self.url = reverse("batch-analysis-run-list")
+        self.url = reverse("analysis-job-list")
         self.client.force_authenticate(self.admin)
 
     @staticmethod
@@ -83,7 +83,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         }, format="json")
         self.assertEqual(response.status_code, 202, response.data)
         self.assertEqual(response.data["status"], "queued")
-        return BatchAnalysisRun.objects.get(pk=response.data["id"])
+        return AnalysisJob.objects.get(pk=response.data["id"])
 
     def execute(self):
         with patch("algorithms.services.inference.load_model", return_value=self.runtime) as load:
@@ -108,7 +108,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(AnalysisRun.objects.count(), 0)
         self.assertEqual(job.items.count(), 4)
         self.assertFalse(job.generate_images)
-        with patch("algorithms.batch.images.save_analysis_image") as render, patch.object(
+        with patch("algorithms.analysis_jobs.images.save_analysis_image") as render, patch.object(
             self.runtime, "predict", wraps=self.predict,
         ) as predict:
             self.execute().assert_called_once()
@@ -117,13 +117,14 @@ class BatchAnalysisApiTests(APITransactionTestCase):
             [[window[0][0] for window in call.args[0]] for call in predict.call_args_list],
             [[1, 2, 3, 5], [6, 7]],
         )
-        detail = self.client.get(reverse("batch-analysis-run-detail", args=[job.pk]))
+        detail = self.client.get(reverse("analysis-job-detail", args=[job.pk]))
         self.assertEqual((detail.data["status"], detail.data["completed_count"], detail.data["total_count"]), ("completed", 4, 4))
+        self.assertEqual(detail.data["batch"], str(self.batch.pk))
         self.assertEqual((detail.data["failed_count"], detail.data["skipped_count"]), (0, 2))
         self.assertTrue(detail.data["all_tests"])
         self.assertEqual([test["id"] for test in detail.data["tests"]], [str(self.test.pk), str(self.other.pk)])
         self.assertEqual(AnalysisRun.objects.count(), 2)
-        self.assertTrue(all(run.batch_task_id for run in AnalysisRun.objects.all()))
+        self.assertTrue(all(run.job_task_id for run in AnalysisRun.objects.all()))
         self.assertEqual(WindowResult.objects.count(), 6)
         for run, expected in zip(self.runs, ([2.5, 6.5, 12.5], [30.5, 42.5, 56.5]), strict=True):
             analysis = AnalysisRun.objects.get(test_run=run)
@@ -133,7 +134,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
     def test_queued_job_uses_worker_limit_at_execution(self):
         with override_settings(ANALYSIS_BATCH_WORKERS=1):
             job = self.create_job()
-        with override_settings(ANALYSIS_BATCH_WORKERS=3), patch("algorithms.batch.jobs.execute_batch_plan") as execute:
+        with override_settings(ANALYSIS_BATCH_WORKERS=3), patch("algorithms.analysis_jobs.jobs.execute_analysis_plan") as execute:
             self.assertTrue(process_next_job())
         execute.assert_called_once()
         self.assertEqual(execute.call_args.kwargs["max_workers"], 3)
@@ -152,16 +153,16 @@ class BatchAnalysisApiTests(APITransactionTestCase):
             return SimpleNamespace(scores=inputs.square().mean(dim=(1, 2)), reconstruction=torch.zeros_like(inputs),
                                    reconstruction_repeats=reconstruction_repeats)
         self.runtime.predict = predict
-        return BatchAnalysisRun.objects.get(pk=response.data["id"])
+        return AnalysisJob.objects.get(pk=response.data["id"])
 
     def test_optional_images_use_original_inference_and_are_private_job_scoped_downloads(self):
-        from algorithms.batch.images import save_analysis_image
+        from algorithms.analysis_jobs.images import save_analysis_image
         from algorithms.services.signal_data import SignalData
         unrelated = SignalDefinition.objects.create(test=self.test, name="humidity_pct")
         SignalTrace.objects.create(test_run=self.runs[0], signal_definition=unrelated, samples=[90, 90, 90, 90])
         job = self.image_job()
         with patch.object(SignalData, "load", wraps=SignalData.load) as read, \
-                patch("algorithms.batch.images.save_analysis_image", wraps=save_analysis_image) as render:
+                patch("algorithms.analysis_jobs.images.save_analysis_image", wraps=save_analysis_image) as render:
             self.execute().assert_called_once()
         read.assert_called_once()
         self.assertEqual(render.call_count, 2)
@@ -173,7 +174,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(WindowResult.objects.count(), 6)
         analysis = analyses[0]
         self.assertTrue(Path(analysis.image.path).is_file())
-        image_url = reverse("batch-analysis-run-image", args=[job.pk])
+        image_url = reverse("analysis-job-image", args=[job.pk])
         with patch("algorithms.services.inference.load_model", side_effect=AssertionError("No re-inference")):
             response = self.client.get(image_url, {"analysis": analysis.pk, "download": "1"})
             self.assertEqual(response.status_code, 200)
@@ -181,15 +182,15 @@ class BatchAnalysisApiTests(APITransactionTestCase):
             self.assertTrue(b"".join(response.streaming_content).startswith(b"\x89PNG\r\n\x1a\n"))
             self.assertIn("attachment", response["Content-Disposition"])
             self.assertIn("no-store", response["Cache-Control"])
-        summary = self.client.get(reverse("batch-analysis-run-serials", args=[job.pk])).data["results"]
+        summary = self.client.get(reverse("analysis-job-serials", args=[job.pk])).data["results"]
         self.assertTrue(all(len(row["images"]) == 1 and row["images_requested"] for row in summary))
         self.assertNotIn("analysis-images", str(summary))
         other = self.create_job(self.test.pk)
-        self.assertEqual(self.client.get(reverse("batch-analysis-run-image", args=[other.pk]), {"analysis": analysis.pk}).status_code, 404)
+        self.assertEqual(self.client.get(reverse("analysis-job-image", args=[other.pk]), {"analysis": analysis.pk}).status_code, 404)
         self.assertEqual(self.client.get(image_url, {"analysis": "bad"}).status_code, 400)
         self.client.force_authenticate(self.reader)
         self.assertEqual(self.client.get(image_url, {"analysis": analysis.pk}).status_code, 403)
-        self.grant("algorithms.view_batchanalysisrun", "devices.view_measurementbatch", "algorithms.view_batchanalysistask")
+        self.grant("algorithms.view_analysisjob", "devices.view_measurementbatch", "algorithms.view_analysisjobtask")
         self.assertEqual(self.client.get(image_url, {"analysis": analysis.pk}).status_code, 403)
         self.grant("algorithms.view_analysisrun", "algorithms.view_windowresult", "devices.view_testrun", "devices.view_signaltrace")
         allowed = self.client.get(image_url, {"analysis": analysis.pk})
@@ -207,7 +208,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         # The saved scores decide visibility even after the current configuration changes.
         SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
         with patch("algorithms.services.inference.load_model", side_effect=AssertionError("No re-inference")):
-            response = self.client.get(reverse("batch-analysis-run-serials", args=[job.pk]))
+            response = self.client.get(reverse("analysis-job-serials", args=[job.pk]))
         self.assertEqual(response.status_code, 200)
         rows = {row["serial_number"]: row for row in response.data["results"]}
         self.assertEqual(len(rows["SN-001"]["images"]), 1)
@@ -222,11 +223,11 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         ):
             with self.subTest(options=options):
                 job = self.image_job(**options)
-                with patch("algorithms.batch.images.save_analysis_image") as render:
+                with patch("algorithms.analysis_jobs.images.save_analysis_image") as render:
                     self.execute()
                 render.assert_called_once()
                 self.assertEqual(render.call_args.args[0].test_run_id, expected_run.pk)
-                for endpoint in ("batch-analysis-run-serials", "batch-analysis-run-items"):
+                for endpoint in ("analysis-job-serials", "analysis-job-items"):
                     response = self.client.get(reverse(endpoint, args=[job.pk]), {"decision": "needs_review"})
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(response.data["count"], 1)
@@ -235,14 +236,14 @@ class BatchAnalysisApiTests(APITransactionTestCase):
 
     def test_image_failure_is_visible_without_losing_analysis_results(self):
         job = self.image_job()
-        with patch("algorithms.batch.images.save_analysis_image", side_effect=OSError("Private storage path")), \
+        with patch("algorithms.analysis_jobs.images.save_analysis_image", side_effect=OSError("Private storage path")), \
                 self.assertLogs("algorithms.services.inference", level="ERROR"):
             self.execute()
         self.assertEqual(AnalysisRun.objects.filter(status="succeeded", image_error=True, image="").count(), 2)
         self.assertEqual(WindowResult.objects.count(), 6)
         job.refresh_from_db()
         self.assertEqual(job.status, "completed")
-        summary = self.client.get(reverse("batch-analysis-run-serials", args=[job.pk])).data["results"]
+        summary = self.client.get(reverse("analysis-job-serials", args=[job.pk])).data["results"]
         self.assertTrue(all(row["image_failures"] == 1 and row["images"] == [] for row in summary))
         self.assertNotIn("Private storage path", str(summary))
 
@@ -262,9 +263,9 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(set(job.items.values_list("test_id", flat=True)), {self.test.pk})
         foreign_device = DeviceType.objects.create(name="Foreign device")
         TestDefinition.objects.create(name="Foreign test", device_type=foreign_device, sample_rate_hz=1000)
-        choices = self.client.get(reverse("batch-analysis-run-options"), {"batch": self.batch.pk})
+        choices = self.client.get(reverse("analysis-job-options"), {"batch": self.batch.pk})
         self.assertEqual([test["name"] for test in choices.data["tests"]], ["Current test", "Other test"])
-        self.assertEqual(self.client.get(reverse("batch-analysis-run-options")).status_code, 400)
+        self.assertEqual(self.client.get(reverse("analysis-job-options")).status_code, 400)
 
     def test_multiple_selected_tests_create_one_plan_and_preserve_the_selection(self):
         TestDefinition.objects.create(name="Not selected", device_type=self.device, sample_rate_hz=1000)
@@ -274,13 +275,13 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertFalse(response.data["all_tests"])
         saved_tests = [{"id": str(self.test.pk), "name": "Current test"}, {"id": str(self.other.pk), "name": "Other test"}]
         self.assertEqual(response.data["tests"], saved_tests)
-        job = BatchAnalysisRun.objects.get(pk=response.data["id"])
+        job = AnalysisJob.objects.get(pk=response.data["id"])
         self.assertCountEqual(job.items.values_list("test_id", "status"), [
             (self.test.pk, "pending"), (self.test.pk, "pending"),
             (self.other.pk, "unconfigured"), (self.other.pk, "missing_test"),
         ])
         TestDefinition.objects.filter(pk=self.other.pk).update(name="Renamed")
-        detail = self.client.get(reverse("batch-analysis-run-detail", args=[job.pk]))
+        detail = self.client.get(reverse("analysis-job-detail", args=[job.pk]))
         self.assertEqual(detail.data["tests"], saved_tests)
 
     def test_repeated_click_is_rejected_without_duplicate_plans(self):
@@ -288,16 +289,52 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         duplicate = self.client.post(self.url, {"batch": str(self.batch.pk)}, format="json")
         self.assertEqual(duplicate.status_code, 409)
         self.assertEqual(duplicate.data["job_id"], str(job.pk))
-        self.assertEqual((BatchAnalysisRun.objects.count(), BatchAnalysisTask.objects.count()), (1, 4))
+        self.assertEqual((AnalysisJob.objects.count(), AnalysisJobTask.objects.count()), (1, 4))
         self.execute()
         self.create_job()
-        self.assertEqual(BatchAnalysisRun.objects.count(), 2)
+        self.assertEqual(AnalysisJob.objects.count(), 2)
+
+    def test_selected_device_runs_from_different_batches_keep_reports_separate(self):
+        first = self.runs[0].device_run
+        other_batch = MeasurementBatch.objects.create(recorded_by=self.admin)
+        second = DeviceRun.objects.create(batch=other_batch, device_type=self.device, serial_number=first.serial_number)
+        other_run = TestRun.objects.create(device_run=second, test=self.test)
+        SignalTrace.objects.create(test_run=other_run, signal_definition=self.signal, samples=[5, 6, 7, 8])
+        job = create_analysis_job([first.pk, second.pk], [self.test.pk], self.admin)
+        with self.assertRaises(AnalysisAlreadyRunning) as overlap:
+            create_analysis_job([second.pk], [self.test.pk], self.admin)
+        self.assertEqual(overlap.exception.job_id, job.pk)
+
+        self.execute()
+        self.assertCountEqual(AnalysisRun.objects.values_list("test_run_id", flat=True), [self.runs[0].pk, other_run.pk])
+        report_url = reverse("analysis-job-report", args=[job.pk])
+        for device, run in ((first, self.runs[0]), (second, other_run)):
+            report = self.client.get(report_url, {"device_run": device.pk})
+            self.assertEqual(report.status_code, 200)
+            self.assertEqual(report.data["tests"][0]["test_run"], str(run.pk))
+            self.assertEqual(self.client.get(self.url, {"batch": device.batch_id}).data["count"], 0)
+
+    def test_simultaneous_requests_for_the_same_devices_queue_once(self):
+        device_id = self.runs[0].device_run_id
+
+        def enqueue():
+            try:
+                return create_analysis_job([device_id], [self.test.pk], self.admin).pk
+            except AnalysisAlreadyRunning as error:
+                return error.job_id
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            job_ids = list(executor.map(lambda _: enqueue(), range(2)))
+        self.assertEqual(job_ids[0], job_ids[1])
+        self.assertEqual(AnalysisJob.objects.count(), 1)
 
     def test_individual_failures_and_skips_are_never_classified_normal(self):
         SignalTrace.objects.filter(test_run=self.runs[1]).delete()
         job = self.create_job()
         self.execute()
-        url = reverse("batch-analysis-run-items", args=[job.pk])
+        url = reverse("analysis-job-items", args=[job.pk])
         all_items = self.client.get(url).data["results"]
         self.assertEqual([item["decision"] for item in all_items].count("anomaly"), 1)
         self.assertEqual([item["decision"] for item in all_items].count("unassessed"), 3)
@@ -313,7 +350,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         job = self.create_job()
         self.execute()
         SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
-        url = reverse("batch-analysis-run-items", args=[job.pk])
+        url = reverse("analysis-job-items", args=[job.pk])
         first = self.client.get(url, {"page_size": 2})
         second = self.client.get(url, {"page_size": 2, "page": 2})
         self.assertEqual((first.data["count"], len(first.data["results"]), len(second.data["results"])), (4, 2, 2))
@@ -323,8 +360,8 @@ class BatchAnalysisApiTests(APITransactionTestCase):
 
     def test_history_reads_and_page_reopening_never_start_or_repeat_execution(self):
         job = self.create_job()
-        with patch("algorithms.batch.jobs.execute_batch_plan") as execute:
-            for url in (reverse("batch-analysis-run-detail", args=[job.pk]), reverse("batch-analysis-run-items", args=[job.pk])):
+        with patch("algorithms.analysis_jobs.jobs.execute_analysis_plan") as execute:
+            for url in (reverse("analysis-job-detail", args=[job.pk]), reverse("analysis-job-items", args=[job.pk])):
                 self.assertEqual(self.client.get(url).status_code, 200)
             self.assertEqual(self.client.get(self.url, {"batch": self.batch.pk}).data["count"], 1)
             execute.assert_not_called()
@@ -351,9 +388,9 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         job = self.create_job(self.test.pk)
         self.execute()
         task = job.items.first()
-        BatchAnalysisRun.objects.filter(pk=job.pk).update(status="running", heartbeat_at=timezone.now() - timedelta(minutes=10))
-        BatchAnalysisTask.objects.filter(pk=task.pk).update(status="running")
-        AnalysisRun.objects.filter(batch_task=task).update(status="running", finished_at=None)
+        AnalysisJob.objects.filter(pk=job.pk).update(status="running", heartbeat_at=timezone.now() - timedelta(minutes=10))
+        AnalysisJobTask.objects.filter(pk=task.pk).update(status="running")
+        AnalysisRun.objects.filter(job_task=task).update(status="running", finished_at=None)
         with patch("algorithms.services.inference.load_model") as load:
             interrupt_stale_jobs()
             self.assertFalse(process_next_job())
@@ -366,11 +403,11 @@ class BatchAnalysisApiTests(APITransactionTestCase):
 
     def test_fatal_coordinator_failure_finishes_job_without_exposing_diagnostics(self):
         job = self.create_job()
-        with patch("algorithms.batch.jobs.execute_batch_plan", side_effect=RuntimeError("Private /models/weights.bin")), self.assertLogs("algorithms.batch.jobs", level="ERROR"):
+        with patch("algorithms.analysis_jobs.jobs.execute_analysis_plan", side_effect=RuntimeError("Private /models/weights.bin")), self.assertLogs("algorithms.analysis_jobs.jobs", level="ERROR"):
             self.assertTrue(process_next_job())
         job.refresh_from_db()
         self.assertEqual(job.status, "failed")
-        items = self.client.get(reverse("batch-analysis-run-items", args=[job.pk]))
+        items = self.client.get(reverse("analysis-job-items", args=[job.pk]))
         self.assertNotIn("Private", str(items.data))
         self.assertEqual(job.items.filter(status="interrupted").count(), 2)
 
@@ -378,7 +415,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         job = self.create_job(self.test.pk)
         self.execute()
         job.items.update(status="running")
-        BatchAnalysisRun.objects.filter(pk=job.pk).update(status="running", heartbeat_at=timezone.now() - timedelta(minutes=10))
+        AnalysisJob.objects.filter(pk=job.pk).update(status="running", heartbeat_at=timezone.now() - timedelta(minutes=10))
         interrupt_stale_jobs()
         self.assertEqual(job.items.filter(status="succeeded").count(), 2)
         self.assertEqual(AnalysisRun.objects.count(), 2)
@@ -387,7 +424,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
         job = self.create_job()
         self.execute()
-        normal = self.client.get(reverse("batch-analysis-run-items", args=[job.pk]), {"decision": "normal"})
+        normal = self.client.get(reverse("analysis-job-items", args=[job.pk]), {"decision": "normal"})
         self.assertEqual(normal.data["count"], 2)
         self.assertTrue(all(item["status"] == "succeeded" and item["decision"] == "normal" for item in normal.data["results"]))
 
@@ -396,19 +433,19 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         TestDefinition.objects.filter(pk=self.test.pk).update(name=name)
         job = self.create_job(self.test.pk)
         self.assertEqual(job.test_selections.get().test_name, name)
-        rows = self.client.get(reverse("batch-analysis-run-items", args=[job.pk])).data["results"]
+        rows = self.client.get(reverse("analysis-job-items", args=[job.pk])).data["results"]
         self.assertEqual({row["test_name"] for row in rows}, {name})
 
     def test_permissions_readonly_history_and_authentication(self):
         job = self.create_job()
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get(self.url, {"batch": self.batch.pk}).status_code, 403)
-        self.grant("algorithms.view_batchanalysisrun", "devices.view_measurementbatch")
+        self.grant("algorithms.view_analysisjob", "devices.view_measurementbatch")
         self.assertEqual(self.client.get(self.url, {"batch": self.batch.pk}).status_code, 200)
-        self.assertEqual(self.client.get(reverse("batch-analysis-run-items", args=[job.pk])).status_code, 403)
+        self.assertEqual(self.client.get(reverse("analysis-job-items", args=[job.pk])).status_code, 403)
         self.assertEqual(self.client.post(self.url, {"batch": str(self.batch.pk)}, format="json").status_code, 403)
-        self.grant("algorithms.view_batchanalysistask")
-        self.assertEqual(self.client.get(reverse("batch-analysis-run-items", args=[job.pk])).status_code, 200)
+        self.grant("algorithms.view_analysisjobtask")
+        self.assertEqual(self.client.get(reverse("analysis-job-items", args=[job.pk])).status_code, 200)
 
     def test_invalid_post_fields_selection_and_missing_ids_are_rejected(self):
         for data in ({}, {"batch": "bad"}, {"batch": str(uuid4())}, {"batch": str(self.batch.pk), "threshold": 0}, {"batch": str(self.batch.pk), "max_workers": 100}):
@@ -420,7 +457,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
                 response = self.client.post(self.url, {"batch": str(self.batch.pk), "tests": selected}, format="json")
                 self.assertEqual(response.status_code, 400, response.data)
                 self.assertIn("tests", response.data)
-        self.assertEqual(BatchAnalysisRun.objects.count(), 0)
+        self.assertEqual(AnalysisJob.objects.count(), 0)
 
     def test_session_post_requires_csrf_and_history_is_readonly(self):
         client = APIClient(enforce_csrf_checks=True)
@@ -430,12 +467,12 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         client.get(reverse("auth-csrf"))
         response = client.post(self.url, payload, format="json", HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value)
         self.assertEqual(response.status_code, 202)
-        detail = reverse("batch-analysis-run-detail", args=[response.data["id"]])
+        detail = reverse("analysis-job-detail", args=[response.data["id"]])
         for method in (self.client.patch, self.client.delete):
             self.assertEqual(method(detail, {}, format="json").status_code, 405)
 
     def test_database_failure_returns_service_unavailable(self):
-        with patch("algorithms.api.batch_views.create_batch_job", side_effect=DatabaseError("Private connection diagnostic")), self.assertLogs("algorithms.api.batch_views", level="ERROR"):
+        with patch("algorithms.api.analysis_job_views.create_batch_job", side_effect=DatabaseError("Private connection diagnostic")), self.assertLogs("algorithms.api.analysis_job_views", level="ERROR"):
             response = self.client.post(self.url, {"batch": str(self.batch.pk)}, format="json")
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("Private", str(response.data))
@@ -444,7 +481,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
         job = self.create_job()
         self.execute()
-        url = reverse("batch-analysis-run-serials", args=[job.pk])
+        url = reverse("analysis-job-serials", args=[job.pk])
         response = self.client.get(url, {"page_size": 1})
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["summary"], {"total": 2, "anomaly": 0, "normal": 0, "unassessed": 2})
@@ -460,7 +497,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(self.client.get(url, {"test": self.test.pk, "sort": "severity"}).data["count"], 2)
         selected = self.create_job(self.test.pk)
         self.execute()
-        response = self.client.get(reverse("batch-analysis-run-serials", args=[selected.pk]))
+        response = self.client.get(reverse("analysis-job-serials", args=[selected.pk]))
         self.assertEqual(response.data["summary"], {"total": 2, "anomaly": 0, "normal": 2, "unassessed": 0})
 
     def test_serial_report_can_return_all_matching_rows_above_the_page_limit(self):
@@ -469,7 +506,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
             for index in range(100, 203)
         ])
         job = self.create_job(self.test.pk)
-        url = reverse("batch-analysis-run-serials", args=[job.pk])
+        url = reverse("analysis-job-serials", args=[job.pk])
         paginated = self.client.get(url, {"page_size": 100}).data
         self.assertEqual(len(paginated["results"]), 100)
         report = self.client.get(url, {"all_rows": True, "page_size": 1}).data
@@ -501,7 +538,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
 
         job = self.create_job(self.test.pk)
         self.execute()
-        url = reverse("batch-analysis-run-serials", args=[job.pk])
+        url = reverse("analysis-job-serials", args=[job.pk])
         default = self.client.get(url).data["results"]
         self.assertEqual([row["serial_number"] for row in default], ["SN-001", "SN-002"])
         self.assertEqual([row["tests"][0]["anomalous_sections"] for row in default], [1, 2])
@@ -524,7 +561,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.config.inputs.all().delete()
         DeviceRun.objects.filter(pk=self.runs[0].device_run_id).update(serial_number="Renamed")
         with patch("algorithms.services.inference.load_model") as load:
-            response = self.client.get(reverse("batch-analysis-run-report", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
+            response = self.client.get(reverse("analysis-job-report", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
         load.assert_not_called()
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["serial_number"], "Renamed")
@@ -544,7 +581,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(unconfigured["signals"], [])
         self.assertNotIn("weights", str(response.data))
         self.assertNotIn("settings_snapshot", str(response.data))
-        serials_url = reverse("batch-analysis-run-serials", args=[job.pk])
+        serials_url = reverse("analysis-job-serials", args=[job.pk])
         serials = self.client.get(serials_url, {"search": "Renamed"}).data
         self.assertEqual(serials["summary"]["anomaly"], 2)
         self.assertEqual([row["serial_number"] for row in serials["results"]], ["Renamed"])
@@ -555,7 +592,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         job = self.create_job(self.test.pk)
         self.execute()
         SectionModelConfig.objects.filter(pk=self.config.pk).update(critical_threshold=100)
-        response = self.client.get(reverse("batch-analysis-run-report", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
+        response = self.client.get(reverse("analysis-job-report", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
         section = response.data["tests"][0]["sections"][0]
         self.assertEqual((section["threshold"], section["critical_threshold"]), (2.5, 6.5))
         self.assertEqual(section["warning_ranges"], [[0.001, 0.003]])
@@ -565,11 +602,11 @@ class BatchAnalysisApiTests(APITransactionTestCase):
     def test_report_requires_raw_signal_and_window_permissions_and_scopes_serial_to_job(self):
         job = self.create_job(self.test.pk)
         self.execute()
-        url = reverse("batch-analysis-run-report", args=[job.pk])
+        url = reverse("analysis-job-report", args=[job.pk])
         self.assertEqual(self.client.get(url).status_code, 400)
         self.assertEqual(self.client.get(url, {"device_run": "bad"}).status_code, 400)
         self.assertEqual(self.client.get(url, {"device_run": uuid4()}).status_code, 404)
-        self.grant("devices.view_measurementbatch", "algorithms.view_batchanalysisrun", "algorithms.view_batchanalysistask")
+        self.grant("devices.view_measurementbatch", "algorithms.view_analysisjob", "algorithms.view_analysisjobtask")
         self.assertEqual(self.client.get(url, {"device_run": self.runs[0].device_run_id}).status_code, 403)
         self.grant("algorithms.view_analysisrun", "algorithms.view_windowresult", "devices.view_testrun", "devices.view_signaltrace")
         self.assertEqual(self.client.get(url, {"device_run": self.runs[0].device_run_id}).status_code, 200)
@@ -582,8 +619,8 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.config.inputs.all().delete()
         DeviceRun.objects.filter(pk=self.runs[0].device_run_id).update(serial_number="Renamed")
         files = set(Path(self.media_root).rglob("*"))
-        counts = AnalysisRun.objects.count(), WindowResult.objects.count(), BatchAnalysisTask.objects.count()
-        url = reverse("batch-analysis-run-pdf", args=[job.pk])
+        counts = AnalysisRun.objects.count(), WindowResult.objects.count(), AnalysisJobTask.objects.count()
+        url = reverse("analysis-job-pdf", args=[job.pk])
         with patch("algorithms.services.inference.load_model") as load, \
              patch("algorithms.services.signal_data.SignalData.load") as samples, \
              patch("django.core.files.storage.default_storage.save", side_effect=AssertionError("PDF must not be stored")):
@@ -606,12 +643,12 @@ class BatchAnalysisApiTests(APITransactionTestCase):
             load.assert_not_called()
             samples.assert_not_called()
         self.assertEqual(files, set(Path(self.media_root).rglob("*")))
-        self.assertEqual(counts, (AnalysisRun.objects.count(), WindowResult.objects.count(), BatchAnalysisTask.objects.count()))
+        self.assertEqual(counts, (AnalysisRun.objects.count(), WindowResult.objects.count(), AnalysisJobTask.objects.count()))
 
     def test_pdf_requires_report_permissions_validates_serial_and_allows_readonly_download(self):
         job = self.create_job(self.test.pk)
         self.execute()
-        url = reverse("batch-analysis-run-pdf", args=[job.pk])
+        url = reverse("analysis-job-pdf", args=[job.pk])
         query = {"device_run": self.runs[0].device_run_id}
         self.assertEqual(self.client.get(url).status_code, 400)
         self.assertEqual(self.client.get(url, {"device_run": "bad"}).status_code, 400)
@@ -620,7 +657,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(self.client.get(url, {"device_run": foreign_serial.pk}).status_code, 404)
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get(url, query).status_code, 403)
-        self.grant("devices.view_measurementbatch", "algorithms.view_batchanalysisrun", "algorithms.view_batchanalysistask")
+        self.grant("devices.view_measurementbatch", "algorithms.view_analysisjob", "algorithms.view_analysisjobtask")
         self.assertEqual(self.client.get(url, query).status_code, 403)
         self.grant("algorithms.view_analysisrun", "algorithms.view_windowresult", "devices.view_testrun", "devices.view_signaltrace")
         response = self.client.get(url, query)
@@ -630,7 +667,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
     def test_pdf_embeds_only_this_serials_anomalous_saved_images_and_handles_missing_files(self):
         job = self.image_job()
         self.execute()
-        url = reverse("batch-analysis-run-pdf", args=[job.pk])
+        url = reverse("analysis-job-pdf", args=[job.pk])
         query = {"device_run": self.runs[0].device_run_id}
         files = set(Path(self.media_root).rglob("*"))
         response = self.client.get(url, query)
@@ -651,7 +688,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
 
     def test_pdf_marks_incomplete_analysis_and_does_not_mislabel_failed_or_normal_sections(self):
         job = self.create_job(self.test.pk)
-        url = reverse("batch-analysis-run-pdf", args=[job.pk])
+        url = reverse("analysis-job-pdf", args=[job.pk])
         query = {"device_run": self.runs[0].device_run_id}
         response = self.client.get(url, query)
         reader = PdfReader(BytesIO(b"".join(response.streaming_content)))
@@ -688,7 +725,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
             WindowResult(analysis_run=analysis, start_sample=index * 2, end_sample=index * 2 + 1,
                          score=3, status="anomaly") for index in range(200)
         ])
-        response = self.client.get(reverse("batch-analysis-run-pdf", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
+        response = self.client.get(reverse("analysis-job-pdf", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
         reader = PdfReader(BytesIO(b"".join(response.streaming_content)))
         response.close()
         self.assertGreater(len(reader.pages), 1)
@@ -701,7 +738,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         SignalTrace.objects.filter(test_run=self.runs[1]).update(samples=[])
         job = self.create_job(self.test.pk)
         self.execute()
-        response = self.client.get(reverse("batch-analysis-run-report", args=[job.pk]), {"device_run": self.runs[1].device_run_id})
+        response = self.client.get(reverse("analysis-job-report", args=[job.pk]), {"device_run": self.runs[1].device_run_id})
         test = response.data["tests"][0]
         self.assertEqual(test["sections"][0]["decision"], "unassessed")
         self.assertEqual(test["signals"][0]["points"], [])
@@ -717,7 +754,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         SignalTrace.objects.filter(test_run=self.runs[1]).update(samples=[0.01] * 5001)
         job = self.create_job(self.test.pk)
         self.execute()
-        response = self.client.get(reverse("batch-analysis-run-report", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
+        response = self.client.get(reverse("analysis-job-report", args=[job.pk]), {"device_run": self.runs[0].device_run_id})
         test = response.data["tests"][0]
         section = test["sections"][0]
         self.assertEqual((section["window_count"], section["anomaly_count"]), (5000, 2))
@@ -732,7 +769,7 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         SectionModelInput.objects.create(config=config, feature_name="current_a", signal=self.signal)
         job = self.create_job(self.test.pk)
         self.execute()
-        response = self.client.get(reverse("batch-analysis-run-serials", args=[job.pk]), {"sort": "severity"})
+        response = self.client.get(reverse("analysis-job-serials", args=[job.pk]), {"sort": "severity"})
         self.assertEqual(response.data["count"], 2)
         for serial in response.data["results"]:
             self.assertEqual((serial["evaluated_tests"], serial["test_count"]), (1, 1))

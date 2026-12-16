@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from algorithms.batch.images import ReconstructionPlot, _Envelope, save_analysis_image
+from algorithms.analysis_jobs.images import ReconstructionPlot, _Envelope, save_analysis_image
 from algorithms.services.inference import WindowScore
 
 

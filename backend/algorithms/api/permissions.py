@@ -12,7 +12,7 @@ class AnalysisPermissions(ModelPermissions):
         return True
 
 
-class BatchAnalysisPermissions(ModelPermissions):
+class AnalysisJobPermissions(ModelPermissions):
     def has_permission(self, request, view):
         if not super().has_permission(request, view):
             return False
@@ -20,15 +20,15 @@ class BatchAnalysisPermissions(ModelPermissions):
             return False
         if view.action == "create":
             return request.user.has_perms((
-                "algorithms.view_batchanalysisrun", "algorithms.view_batchanalysistask",
+                "algorithms.view_analysisjob", "algorithms.view_analysisjobtask",
                 "algorithms.add_analysisrun", "algorithms.view_analysisrun",
                 "algorithms.view_sectionmodelconfig", "devices.view_testrun",
             ))
         if view.action in ("items", "serials"):
-            return request.user.has_perm("algorithms.view_batchanalysistask")
+            return request.user.has_perm("algorithms.view_analysisjobtask")
         if view.action in ("report", "image", "pdf"):
             return request.user.has_perms((
-                "algorithms.view_batchanalysistask", "algorithms.view_analysisrun", "algorithms.view_windowresult",
+                "algorithms.view_analysisjobtask", "algorithms.view_analysisrun", "algorithms.view_windowresult",
                 "devices.view_testrun", "devices.view_signaltrace",
             ))
         return True

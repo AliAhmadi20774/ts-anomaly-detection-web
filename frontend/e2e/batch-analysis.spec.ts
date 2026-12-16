@@ -40,8 +40,8 @@ async function mockBatchApi(page: Page, options: {
       samples: Array.from({ length: 1001 }, (_, index) => 12 + Math.cos(index / 30) * 0.25) });
     if (path.endsWith('/measurement-batches/batch/')) return respond({ id: 'batch', created_at: '2026-11-22T07:00:00Z', recorded_by_code: 'tester',
       devices: ['SN-001', 'SN-002'].map((serial_number, index) => ({ id: `serial-${index}`, device_type: 'device', device_type_name: 'Device', serial_number, tests: [{ id: 'run', test: 'test-one', test_name: 'Current test', sample_rate_hz: 1000, executed_at: '2026-11-20T07:00:00Z' }] })) });
-    if (path.endsWith('/batch-analysis-runs/options/')) return respond({ tests });
-    if (path.endsWith('/batch-analysis-runs/')) {
+    if (path.endsWith('/analysis-jobs/options/')) return respond({ tests });
+    if (path.endsWith('/analysis-jobs/')) {
       if (request.method() === 'POST') {
         const payload = request.postDataJSON();
         posts.push(payload);
@@ -52,7 +52,7 @@ async function mockBatchApi(page: Page, options: {
       }
       return respond(paged(exists ? [job()] : []));
     }
-    if (path.endsWith('/batch-analysis-runs/job-one/items/')) {
+    if (path.endsWith('/analysis-jobs/job-one/items/')) {
       const rows = Array.from({ length: 45 }, (_, index) => ({
         id: `item-${index}`, device_run: `serial-${index % 2}`, serial_number: index % 2 ? 'SN-002' : 'SN-001',
         test_name: index >= 43 ? 'Other test' : 'Current test', section_name: index >= 43 ? '' : 'Start', config_name: 'Current',
@@ -67,13 +67,13 @@ async function mockBatchApi(page: Page, options: {
       const offset = (Number(url.searchParams.get('page') || 1) - 1) * 20;
       return respond(paged(rows.slice(offset, offset + 20), rows.length));
     }
-    if (path.endsWith('/batch-analysis-runs/job-one/')) return respond(job());
-    if (path.endsWith('/batch-analysis-runs/job-one/pdf/')) return route.fulfill({ contentType: 'application/pdf',
+    if (path.endsWith('/analysis-jobs/job-one/')) return respond(job());
+    if (path.endsWith('/analysis-jobs/job-one/pdf/')) return route.fulfill({ contentType: 'application/pdf',
       headers: { 'Content-Disposition': 'attachment; filename="anomaly-report.pdf"', 'Cache-Control': 'no-store' },
       body: '%PDF-1.7\n%%EOF' });
-    if (path.endsWith('/batch-analysis-runs/job-one/image/')) return route.fulfill({ contentType: 'image/png',
+    if (path.endsWith('/analysis-jobs/job-one/image/')) return route.fulfill({ contentType: 'image/png',
       body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1cAAAAASUVORK5CYII=', 'base64') });
-    if (path.endsWith('/batch-analysis-runs/job-one/serials/')) {
+    if (path.endsWith('/analysis-jobs/job-one/serials/')) {
       const serials = [
         { id: 'serial-0', serial_number: 'SN-001', decision: 'anomaly', has_unassessed: true,
           images_requested: Boolean(options.images), image_failures: 0,
@@ -122,7 +122,7 @@ async function mockBatchApi(page: Page, options: {
         tests: [{ test_id: 'test-one', test_name: 'Current test' }, { test_id: 'test-two', test_name: 'Other test' }],
       });
     }
-    if (path.endsWith('/batch-analysis-runs/job-one/report/')) {
+    if (path.endsWith('/analysis-jobs/job-one/report/')) {
       const second = url.searchParams.get('device_run') === 'serial-1';
       return respond({ device_run: second ? 'serial-1' : 'serial-0', serial_number: second ? 'SN-002' : 'SN-001', tests: [{
         test_id: 'test-one', test_run: 'run', test_name: 'Current test', sample_rate_hz: 1000,
@@ -318,12 +318,12 @@ test('downloads a PDF only for the chosen serial on demand from the dashboard an
   const report = page.getByRole('main', { name: 'Batch anomaly report', exact: true });
   const button = report.getByRole('button', { name: 'Download PDF for SN-001', exact: true });
   await expect(button).toBeVisible();
-  await page.route('**/batch-analysis-runs/job-one/pdf/**', route => route.fulfill({ status: 503,
+  await page.route('**/analysis-jobs/job-one/pdf/**', route => route.fulfill({ status: 503,
     json: { detail: 'PDF service temporarily unavailable.' } }));
   await button.click();
   await expect(page.getByText('PDF service temporarily unavailable.', { exact: true })).toBeVisible();
   await expect(button).toBeEnabled();
-  await page.unroute('**/batch-analysis-runs/job-one/pdf/**');
+  await page.unroute('**/analysis-jobs/job-one/pdf/**');
   const downloading = page.waitForEvent('download');
   await button.click();
   expect((await downloading).suggestedFilename()).toBe('SN-001-anomaly-report.pdf');
@@ -336,7 +336,7 @@ test('runs all tests once, polls progress, reopens history and reviews filtered 
   const api = await mockBatchApi(page, { paginateReview: true });
   await page.goto('/serial-batches/batch');
   await expect(page.getByRole('button', { name: 'Anomaly detection', exact: true })).toBeVisible({ timeout: 30_000 });
-  expect(api.requests.filter((url) => url.includes('batch-analysis-runs'))).toEqual([]);
+  expect(api.requests.filter((url) => url.includes('analysis-jobs'))).toEqual([]);
   await page.getByRole('button', { name: 'Anomaly detection', exact: true }).click();
   const drawer = page.getByRole('main', { name: 'Batch anomaly detection', exact: true });
   const run = drawer.getByRole('button', { name: 'Run batch analysis', exact: true });
@@ -438,7 +438,7 @@ test('queues multiple selected tests in one request and shows their saved names'
 
 test('read-only permissions show saved results without execution controls or unauthorized details', async ({ page }) => {
   const base = ['devices.view_measurementbatch'];
-  const api = await mockBatchApi(page, { saved: true, permissions: [...base, 'algorithms.view_batchanalysisrun', 'algorithms.view_batchanalysistask'] });
+  const api = await mockBatchApi(page, { saved: true, permissions: [...base, 'algorithms.view_analysisjob', 'algorithms.view_analysisjobtask'] });
   await page.goto('/serial-batches/batch');
   await page.getByRole('button', { name: 'Anomaly detection', exact: true }).click();
   const drawer = page.getByRole('main', { name: 'Batch anomaly detection', exact: true });

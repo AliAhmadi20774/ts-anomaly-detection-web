@@ -6,6 +6,6 @@ from django.core.wsgi import get_wsgi_application
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 application = get_wsgi_application()
 
-from algorithms.batch.jobs import start_batch_worker
+from algorithms.analysis_jobs.jobs import start_analysis_worker
 
-start_batch_worker()
+start_analysis_worker()

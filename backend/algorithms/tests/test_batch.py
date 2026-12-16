@@ -15,7 +15,7 @@ from django.test.utils import CaptureQueriesContext
 import torch
 
 from algorithms.services.artifacts import register_weights
-from algorithms.batch.execution import run_batch_analysis
+from algorithms.analysis_jobs.execution import run_batch_analysis
 from algorithms.services.inference import _read_configuration
 from algorithms.services.loading import load_model
 from algorithms.services.model_cache import ModelCache, model_cache
@@ -124,7 +124,7 @@ class BatchAnalysisTests(TransactionTestCase):
 
         with patch("algorithms.services.inference._read_configuration", side_effect=prepare_together), patch(
             "algorithms.services.inference._read_signals", side_effect=AssertionError("Batch samples must not be read again."),
-        ), patch("algorithms.batch.execution.SignalData.load", side_effect=read_once) as read, patch(
+        ), patch("algorithms.analysis_jobs.execution.SignalData.load", side_effect=read_once) as read, patch(
             "algorithms.services.inference.load_model", return_value=self.runtime,
         ) as load:
             result = self.execute(test_id=self.definition.pk, on_progress=report)
@@ -254,6 +254,6 @@ class BatchAnalysisTests(TransactionTestCase):
         def fail_progress(*args):
             raise RuntimeError("Broken UI callback")
 
-        with patch("algorithms.services.inference.load_model", return_value=self.runtime), self.assertLogs("algorithms.batch.execution", level="ERROR"):
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime), self.assertLogs("algorithms.analysis_jobs.execution", level="ERROR"):
             result = self.execute(test_id=self.definition.pk, on_progress=fail_progress)
         self.assertEqual(result.succeeded, 4)

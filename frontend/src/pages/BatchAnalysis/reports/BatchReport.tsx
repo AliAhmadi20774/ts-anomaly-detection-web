@@ -2,7 +2,7 @@ import { Link, useModel } from '@umijs/max';
 import { Alert, Button, Input, Select, Space, Table, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import useOpenedImages from '@/hooks/useOpenedImages';
-import { batchAnalyses, type BatchDecisionFilter, type BatchReportSort, type ReportSerial, type ReportSerials } from '@/services/batchAnalyses';
+import { analysisJobs, type BatchDecisionFilter, type BatchReportSort, type ReportSerial, type ReportSerials } from '@/services/analysisJobs';
 import SerialPdfButton from './SerialPdfButton';
 import ImageLinks from './ImageLinks';
 
@@ -24,7 +24,7 @@ export default function BatchReport({ id, batchId, revision, canViewReport }: {
     setLoading(true);
     setError(undefined);
     const timer = setTimeout(() => {
-      batchAnalyses.serials(id, search, decision === 'all' ? undefined : decision, controller.signal, test, sort).then((result) => {
+      analysisJobs.serials(id, search, decision === 'all' ? undefined : decision, controller.signal, test, sort).then((result) => {
         if (!controller.signal.aborted) setData(result);
       }).catch((failure) => { if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not load the dashboard.'); })
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });

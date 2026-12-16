@@ -10,14 +10,18 @@ automatically, because some analyses may already have committed.
 from datetime import timedelta
 import logging
 from threading import Event, Lock, Thread
+from uuid import UUID
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import DatabaseError, close_old_connections, connections, transaction
 from django.utils import timezone
 
-from algorithms.batch.execution import BatchAnalysisItem, _plan, execute_batch_plan
-from algorithms.models import AnalysisRun, BatchAnalysisRun, BatchAnalysisTask, BatchAnalysisTestSelection
-from devices.models import MeasurementBatch
+from algorithms.analysis_jobs.execution import PlannedAnalysisTask, execute_analysis_plan, plan_analysis
+from algorithms.models import (
+    AnalysisRun, AnalysisJobDeviceSelection, AnalysisJob, AnalysisJobTask, AnalysisJobTestSelection,
+)
+from devices.models import DeviceRun
 
 
 logger = logging.getLogger(__name__)
@@ -26,29 +30,45 @@ _start_lock = Lock()
 _thread = None
 
 
-class BatchAlreadyRunning(Exception):
+class AnalysisAlreadyRunning(Exception):
     def __init__(self, job_id):
         self.job_id = job_id
-        super().__init__("This batch already has an active analysis.")
+        super().__init__("An active analysis already includes one or more selected device runs.")
 
 
 def create_batch_job(batch_id, test_ids, user, *, generate_images=False, generate_normal_images=False):
+    device_run_ids = DeviceRun.objects.filter(batch_id=batch_id).order_by().values_list("pk", flat=True)
+    return create_analysis_job(device_run_ids, test_ids, user, generate_images=generate_images,
+                               generate_normal_images=generate_normal_images)
+
+
+def create_analysis_job(device_run_ids, test_ids, user, *, generate_images=False, generate_normal_images=False):
     """Persist the whole plan before returning; no inference runs in this call."""
+    device_run_ids = {UUID(str(device_run_id)) for device_run_id in device_run_ids}
+    if not device_run_ids:
+        raise ValidationError({"device_runs": "Select at least one recorded device."})
     with transaction.atomic():
-        batch = MeasurementBatch.objects.select_for_update().get(pk=batch_id)
-        active = BatchAnalysisRun.objects.filter(batch=batch, status__in=["queued", "running"]).first()
+        device_runs = list(DeviceRun.objects.select_for_update().filter(pk__in=device_run_ids).order_by("pk"))
+        if len(device_runs) != len(device_run_ids):
+            raise ValidationError({"device_runs": "Some selected device runs no longer exist."})
+        active = AnalysisJobDeviceSelection.objects.filter(
+            device_run_id__in=device_run_ids, job__status__in=["queued", "running"],
+        ).order_by("job__created_at", "job_id").values_list("job_id", flat=True).first()
         if active is not None:
-            raise BatchAlreadyRunning(active.pk)
-        plan, tests = _plan(batch, test_ids, lock_definitions=True)
-        job = BatchAnalysisRun.objects.create(
-            batch=batch, all_tests=test_ids is None, requested_by=user,
+            raise AnalysisAlreadyRunning(active)
+        plan, tests = plan_analysis(device_runs, test_ids, lock_definitions=True)
+        job = AnalysisJob.objects.create(
+            all_tests=test_ids is None, requested_by=user,
             generate_images=generate_images, generate_normal_images=generate_normal_images,
         )
-        BatchAnalysisTestSelection.objects.bulk_create([
-            BatchAnalysisTestSelection(job=job, test=test, test_name=test.name) for test in tests
+        AnalysisJobDeviceSelection.objects.bulk_create([
+            AnalysisJobDeviceSelection(job=job, device_run=device_run) for device_run in device_runs
         ], batch_size=1000)
-        BatchAnalysisTask.objects.bulk_create([
-            BatchAnalysisTask(
+        AnalysisJobTestSelection.objects.bulk_create([
+            AnalysisJobTestSelection(job=job, test=test, test_name=test.name) for test in tests
+        ], batch_size=1000)
+        AnalysisJobTask.objects.bulk_create([
+            AnalysisJobTask(
                 job=job, position=index, device_run_id=item.device_run_id,
                 test_id=item.test_id, test_run_id=item.test_run_id,
                 config_id=item.config_id, status=item.status,
@@ -60,11 +80,11 @@ def create_batch_job(batch_id, test_ids, user, *, generate_images=False, generat
 
 def _finish_abandoned_items(job_ids):
     """Reconcile committed analysis before marking the remaining work unknown."""
-    unfinished = BatchAnalysisTask.objects.filter(job_id__in=job_ids, status__in=["pending", "running"])
+    unfinished = AnalysisJobTask.objects.filter(job_id__in=job_ids, status__in=["pending", "running"])
     unfinished.filter(analysis__status="succeeded").update(status="succeeded", error_message="")
     unfinished.filter(analysis__status="failed").update(status="failed", error_message="Analysis execution failed.")
     unfinished.update(status="interrupted", error_message="Execution was interrupted. Review saved results before running again.")
-    AnalysisRun.objects.filter(batch_task__job_id__in=job_ids, status="running").update(
+    AnalysisRun.objects.filter(job_task__job_id__in=job_ids, status="running").update(
         status="failed", finished_at=timezone.now(), error_message="Batch worker lease expired.",
     )
 
@@ -73,11 +93,11 @@ def interrupt_stale_jobs():
     """Resolve abandoned work conservatively; preserve committed analyses."""
     cutoff = timezone.now() - timedelta(seconds=getattr(settings, "ANALYSIS_BATCH_LEASE_SECONDS", 120))
     with transaction.atomic():
-        jobs = list(BatchAnalysisRun.objects.select_for_update(skip_locked=True).filter(
+        jobs = list(AnalysisJob.objects.select_for_update(skip_locked=True).filter(
             status="running", heartbeat_at__lt=cutoff,
         ).values_list("pk", flat=True))
         if jobs:
-            BatchAnalysisRun.objects.filter(pk__in=jobs).update(status="interrupted", finished_at=timezone.now())
+            AnalysisJob.objects.filter(pk__in=jobs).update(status="interrupted", finished_at=timezone.now())
             _finish_abandoned_items(jobs)
 
 
@@ -85,7 +105,7 @@ def process_next_job() -> bool:
     """Claim and finish at most one queued job; also useful for integration tests."""
     interrupt_stale_jobs()
     with transaction.atomic():
-        job = BatchAnalysisRun.objects.select_for_update(skip_locked=True).filter(status="queued").order_by("created_at", "id").first()
+        job = AnalysisJob.objects.select_for_update(skip_locked=True).filter(status="queued").order_by("created_at", "id").first()
         if job is None:
             return False
         workers = settings.ANALYSIS_BATCH_WORKERS
@@ -94,23 +114,23 @@ def process_next_job() -> bool:
         job.status = "running"
         job.started_at = job.heartbeat_at = timezone.now()
         job.save(update_fields=["status", "started_at", "heartbeat_at"])
-    running_job = BatchAnalysisRun.objects.filter(pk=job.pk, status="running")
+    running_job = AnalysisJob.objects.filter(pk=job.pk, status="running")
     try:
-        items = [BatchAnalysisItem(
+        items = [PlannedAnalysisTask(
             serial_number=item.device_run.serial_number, device_run_id=item.device_run_id, test_id=item.test_id,
-            test_run_id=item.test_run_id, config_id=item.config_id, status=item.status, batch_task_id=item.pk,
+            test_run_id=item.test_run_id, config_id=item.config_id, status=item.status, job_task_id=item.pk,
         ) for item in job.items.select_related("device_run").order_by("position")]
 
         def heartbeat(*_):
             running_job.update(heartbeat_at=timezone.now())
 
         def save_item(item):
-            BatchAnalysisTask.objects.filter(
-                pk=item.batch_task_id, job_id=job.pk, job__status="running",
+            AnalysisJobTask.objects.filter(
+                pk=item.job_task_id, job_id=job.pk, job__status="running",
             ).update(status=item.status, error_message=item.error_message)
             heartbeat()
 
-        execute_batch_plan(job.batch_id, items, max_workers=workers, on_progress=heartbeat,
+        execute_analysis_plan(items, max_workers=workers, on_progress=heartbeat,
                            on_item_finished=save_item, generate_images=job.generate_images,
                            generate_normal_images=job.generate_normal_images)
         running_job.update(status="completed", finished_at=timezone.now(), heartbeat_at=timezone.now())
@@ -142,7 +162,7 @@ def _worker_loop():
         _wake.clear()
 
 
-def start_batch_worker():
+def start_analysis_worker():
     """Start after Django application initialization, once per server process."""
     global _thread
     with _start_lock:

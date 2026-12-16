@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from algorithms.batch.reports import _signal_points
+from algorithms.analysis_jobs.reports import _signal_points
 
 
 class ReportSamplingTests(TestCase):

@@ -12,8 +12,8 @@ from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
-from algorithms.batch.labels import with_task_test_name
-from algorithms.models import AnalysisRun, BatchAnalysisTask, SectionModelConfig, SectionModelInput, WindowResult
+from algorithms.analysis_jobs.labels import with_task_test_name
+from algorithms.models import AnalysisRun, AnalysisJobTask, SectionModelConfig, SectionModelInput, WindowResult
 from algorithms.preprocessing.pipeline import iter_preprocessed_windows
 from algorithms.preprocessing.windowing import SampleWindow
 from algorithms.runtimes.contracts import ReconstructionRuntime
@@ -23,7 +23,7 @@ from algorithms.services.signal_data import SignalData
 from devices.models import TestRun
 
 if TYPE_CHECKING:
-    from algorithms.batch.images import ReconstructionPlot
+    from algorithms.analysis_jobs.images import ReconstructionPlot
 
 
 logger = logging.getLogger(__name__)
@@ -177,7 +177,7 @@ class PreparedSection:
         yield from windows
 
     def enable_plot(self):
-        from algorithms.batch.images import ReconstructionPlot
+        from algorithms.analysis_jobs.images import ReconstructionPlot
 
         test_run, config = self.test_run, self.config
         version = config.model_version
@@ -274,7 +274,7 @@ def _settings_snapshot(config, bindings) -> dict:
 
 
 def run_analysis(
-    test_run_id, config_id, *, model_cache: ModelCache = shared_model_cache, batch_task_id=None,
+    test_run_id, config_id, *, model_cache: ModelCache = shared_model_cache, job_task_id=None,
     signal_data: SignalData | None = None,
     generate_image: bool = False,
 ) -> AnalysisRun:
@@ -293,7 +293,7 @@ def run_analysis(
     Repeated calls create independent history. A process killed before completion
     can leave a running record; worker recovery is outside this synchronous step.
     """
-    analysis, prepared = begin_analysis(test_run_id, config_id, batch_task_id=batch_task_id)
+    analysis, prepared = begin_analysis(test_run_id, config_id, job_task_id=job_task_id)
     try:
         if generate_image:
             prepared.enable_plot()
@@ -305,13 +305,13 @@ def run_analysis(
     return analysis
 
 
-def begin_analysis(test_run_id, config_id, *, batch_task_id=None) -> tuple[AnalysisRun, PreparedSection]:
+def begin_analysis(test_run_id, config_id, *, job_task_id=None) -> tuple[AnalysisRun, PreparedSection]:
     """Persist an attempt before any preprocessing or inference begins."""
     if not transaction.get_autocommit():
         raise RuntimeError("run_analysis must be called outside a database transaction.")
     test_run, config, bindings = _read_configuration(test_run_id, config_id)
     analysis = AnalysisRun(
-        batch_task_id=batch_task_id,
+        job_task_id=job_task_id,
         test_run=test_run, config=config, model_version=config.model_version,
         threshold=config.threshold, critical_threshold=config.critical_threshold,
         settings_snapshot=_settings_snapshot(config, bindings),
@@ -324,12 +324,12 @@ def begin_analysis(test_run_id, config_id, *, batch_task_id=None) -> tuple[Analy
 def save_analysis_result(analysis: AnalysisRun, result: AnalysisResult, plot) -> None:
     """Commit the window rows and successful outcome together."""
     if plot is not None:
-        from algorithms.batch.images import save_analysis_image
+        from algorithms.analysis_jobs.images import save_analysis_image
 
         try:
             task = (
-                with_task_test_name(BatchAnalysisTask.objects.select_related("device_run")).get(pk=analysis.batch_task_id)
-                if analysis.batch_task_id else None
+                with_task_test_name(AnalysisJobTask.objects.select_related("device_run")).get(pk=analysis.job_task_id)
+                if analysis.job_task_id else None
             )
             save_analysis_image(
                 analysis, result, plot,

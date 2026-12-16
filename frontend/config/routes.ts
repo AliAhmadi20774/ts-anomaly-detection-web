@@ -23,11 +23,11 @@ export default [
   },
   {
     path: '/serial-batches/:batchId/analysis/:jobId/serials/:deviceId', name: 'batch-serial-report',
-    component: './BatchAnalysis/reports/SerialReport', access: 'canViewBatchAnalyses', hideInMenu: true, layout: false,
+    component: './BatchAnalysis/reports/SerialReport', access: 'canViewAnalysisJobs', hideInMenu: true, layout: false,
   },
   {
     path: '/serial-batches/:batchId/analysis', name: 'batch-analysis',
-    component: './BatchAnalysis', access: 'canViewBatchAnalyses', hideInMenu: true, layout: false,
+    component: './BatchAnalysis', access: 'canViewAnalysisJobs', hideInMenu: true, layout: false,
   },
   {
     path: '/serial-batches/:batchId/serials/:deviceId', name: 'serial-detail',

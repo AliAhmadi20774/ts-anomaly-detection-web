@@ -6,7 +6,7 @@ export interface BatchTestChoice {
   name: string;
 }
 
-export interface BatchAnalysisJob {
+export interface AnalysisJob {
   id: string;
   batch: string;
   all_tests: boolean;
@@ -21,7 +21,7 @@ export interface BatchAnalysisJob {
   generate_normal_images: boolean;
 }
 
-export interface BatchAnalysisItem {
+export interface PlannedAnalysisTask {
   id: string;
   device_run: string;
   serial_number: string;
@@ -61,7 +61,7 @@ export interface ReportSection {
   analysis_id: string | null;
   name: string;
   config_name: string;
-  status: BatchAnalysisItem['status'];
+  status: PlannedAnalysisTask['status'];
   decision: ReportSerial['decision'];
   threshold: number | null;
   critical_threshold: number | null;
@@ -92,8 +92,8 @@ export interface SerialReport {
   tests: ReportTest[];
 }
 
-type BatchImageOptions = Pick<BatchAnalysisJob, 'generate_images' | 'generate_normal_images'>;
-export type BatchDecisionFilter = BatchAnalysisItem['decision'] | 'needs_review';
+type BatchImageOptions = Pick<AnalysisJob, 'generate_images' | 'generate_normal_images'>;
+export type BatchDecisionFilter = PlannedAnalysisTask['decision'] | 'needs_review';
 export type BatchReportSort = 'serial' | 'anomalous_sections' | 'severity';
 
 export const defaultBatchImageOptions: BatchImageOptions = {
@@ -101,26 +101,26 @@ export const defaultBatchImageOptions: BatchImageOptions = {
   generate_normal_images: false,
 };
 
-export const batchTestLabel = (job: BatchAnalysisJob) => job.all_tests ? 'All tests' : job.tests.map((test) => test.name).join(', ');
+export const batchTestLabel = (job: AnalysisJob) => job.all_tests ? 'All tests' : job.tests.map((test) => test.name).join(', ');
 
-export const batchAnalyses = {
+export const analysisJobs = {
   options: (batch: string, signal?: AbortSignal) =>
-    apiRequest<{ tests: BatchTestChoice[] }>('/batch-analysis-runs/options/', { params: { batch }, signal }),
+    apiRequest<{ tests: BatchTestChoice[] }>('/analysis-jobs/options/', { params: { batch }, signal }),
   history: (batch: string, page: number, signal?: AbortSignal) =>
-    apiRequest<Page<BatchAnalysisJob>>('/batch-analysis-runs/', { params: { batch, page, page_size: 50 }, signal }),
-  detail: (id: string, signal?: AbortSignal) => apiRequest<BatchAnalysisJob>(`/batch-analysis-runs/${id}/`, { signal }),
+    apiRequest<Page<AnalysisJob>>('/analysis-jobs/', { params: { batch, page, page_size: 50 }, signal }),
+  detail: (id: string, signal?: AbortSignal) => apiRequest<AnalysisJob>(`/analysis-jobs/${id}/`, { signal }),
   items: (id: string, page: number, search: string, decision?: BatchDecisionFilter, signal?: AbortSignal) =>
-    apiRequest<Page<BatchAnalysisItem>>(`/batch-analysis-runs/${id}/items/`, { params: { page, page_size: 20, search, decision }, signal }),
+    apiRequest<Page<PlannedAnalysisTask>>(`/analysis-jobs/${id}/items/`, { params: { page, page_size: 20, search, decision }, signal }),
   serials: (id: string, search: string, decision?: BatchDecisionFilter, signal?: AbortSignal, test?: string, sort?: BatchReportSort) =>
-    apiRequest<ReportSerials>(`/batch-analysis-runs/${id}/serials/`, { params: { all_rows: 'true', search, decision, test, sort }, signal }),
+    apiRequest<ReportSerials>(`/analysis-jobs/${id}/serials/`, { params: { all_rows: 'true', search, decision, test, sort }, signal }),
   report: (id: string, device_run: string, signal?: AbortSignal) =>
-    apiRequest<SerialReport>(`/batch-analysis-runs/${id}/report/`, { params: { device_run }, signal }),
+    apiRequest<SerialReport>(`/analysis-jobs/${id}/report/`, { params: { device_run }, signal }),
   imageUrl: (id: string, analysis: string) =>
-    `/backend/api/batch-analysis-runs/${encodeURIComponent(id)}/image/?analysis=${encodeURIComponent(analysis)}`,
+    `/backend/api/analysis-jobs/${encodeURIComponent(id)}/image/?analysis=${encodeURIComponent(analysis)}`,
   pdf: (id: string, device_run: string, signal?: AbortSignal) =>
-    apiRequest<Blob>(`/batch-analysis-runs/${id}/pdf/`, { params: { device_run }, responseType: 'blob', signal }),
+    apiRequest<Blob>(`/analysis-jobs/${id}/pdf/`, { params: { device_run }, responseType: 'blob', signal }),
   start: (batch: string, tests: string[] | null, images = defaultBatchImageOptions) =>
-    apiRequest<BatchAnalysisJob>('/batch-analysis-runs/', {
+    apiRequest<AnalysisJob>('/analysis-jobs/', {
       method: 'POST',
       data: { batch, tests, ...images },
     }),

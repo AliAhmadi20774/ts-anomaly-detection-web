@@ -1,8 +1,9 @@
 import logging
 
+from django.contrib.postgres.expressions import ArraySubquery
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.http import FileResponse
 from django.utils.decorators import method_decorator
 from django.utils.text import get_valid_filename
@@ -17,42 +18,53 @@ from rest_framework.response import Response
 from rest_framework.reverse import reverse
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
-from algorithms.api.batch_serializers import (
-    BatchAnalysisItemsQuerySerializer, BatchAnalysisOptionsQuerySerializer, BatchAnalysisRequestSerializer,
-    BatchAnalysisRunSerializer, BatchAnalysisSerialsQuerySerializer, BatchAnalysisTaskSerializer,
+from algorithms.api.analysis_job_serializers import (
+    AnalysisJobItemsQuerySerializer, AnalysisJobOptionsQuerySerializer, AnalysisJobRequestSerializer,
+    AnalysisJobSerializer, AnalysisJobSerialsQuerySerializer, AnalysisJobTaskSerializer,
 )
 from algorithms.api.pagination import AnalysisPagination
-from algorithms.api.permissions import BatchAnalysisPermissions
-from algorithms.batch.execution import batch_test_definitions
-from algorithms.batch.jobs import BatchAlreadyRunning, create_batch_job
-from algorithms.batch.labels import task_section_name, with_task_labels, with_task_test_name
-from algorithms.batch.reports import report_serials, serial_report, serial_summaries
-from algorithms.models import BatchAnalysisRun
+from algorithms.api.permissions import AnalysisJobPermissions
+from algorithms.analysis_jobs.execution import batch_test_definitions
+from algorithms.analysis_jobs.jobs import AnalysisAlreadyRunning, create_batch_job
+from algorithms.analysis_jobs.labels import task_section_name, with_task_labels, with_task_test_name
+from algorithms.analysis_jobs.reports import report_serials, serial_report, serial_summaries
+from algorithms.models import AnalysisJobDeviceSelection, AnalysisJob
 
 
 logger = logging.getLogger(__name__)
 
 
-class BatchAnalysisFilter(filters.FilterSet):
-    batch = filters.UUIDFilter(required=True)
+class AnalysisJobFilter(filters.FilterSet):
+    batch = filters.UUIDFilter(method="filter_batch", required=True)
 
     class Meta:
-        model = BatchAnalysisRun
+        model = AnalysisJob
         fields = ["batch"]
+
+    def filter_batch(self, queryset, name, value):
+        selections = AnalysisJobDeviceSelection.objects.filter(job_id=OuterRef("pk"))
+        return queryset.filter(
+            Exists(selections.filter(device_run__batch_id=value)),
+            ~Exists(selections.exclude(device_run__batch_id=value)),
+        )
 
 
 @method_decorator([transaction.non_atomic_requests, never_cache], name="dispatch")
-class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
-    queryset = BatchAnalysisRun.objects.all()
-    serializer_class = BatchAnalysisRunSerializer
-    permission_classes = [BatchAnalysisPermissions]
+class AnalysisJobViewSet(ReadOnlyModelViewSet):
+    queryset = AnalysisJob.objects.all()
+    serializer_class = AnalysisJobSerializer
+    permission_classes = [AnalysisJobPermissions]
     parser_classes = [JSONParser]
     pagination_class = AnalysisPagination
     filter_backends = [DjangoFilterBackend]
-    filterset_class = BatchAnalysisFilter
+    filterset_class = AnalysisJobFilter
 
     def get_queryset(self):
+        batches = AnalysisJobDeviceSelection.objects.filter(job_id=OuterRef("pk")).order_by(
+            "device_run__batch_id",
+        ).values("device_run__batch_id").distinct()
         return super().get_queryset().annotate(
+            batch_ids=ArraySubquery(batches[:2]),
             total_count=Count("items"),
             completed_count=Count("items", filter=~Q(items__status__in=["pending", "running"])),
             failed_count=Count("items", filter=Q(items__status__in=["failed", "interrupted"])),
@@ -63,7 +75,7 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
         return super().filter_queryset(queryset) if self.action == "list" else queryset
 
     def create(self, request):
-        serializer = BatchAnalysisRequestSerializer(data=request.data)
+        serializer = AnalysisJobRequestSerializer(data=request.data)
         try:
             serializer.is_valid(raise_exception=True)
             data = serializer.validated_data
@@ -71,21 +83,21 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
                 data["batch"].pk, data.get("tests"), request.user,
                 generate_images=data["generate_images"], generate_normal_images=data["generate_normal_images"],
             )
-        except BatchAlreadyRunning as error:
+        except AnalysisAlreadyRunning as error:
             return Response({"detail": str(error), "job_id": str(error.job_id)}, status=409)
         except DjangoValidationError as error:
-            raise ValidationError({"tests": error.messages}) from error
+            raise ValidationError(getattr(error, "message_dict", {"tests": error.messages})) from error
         except DatabaseError:
             logger.exception("Batch analysis could not be queued.")
             return Response({"detail": "Batch analysis service is temporarily unavailable."}, status=503)
         output = self.get_serializer(self.get_queryset().get(pk=job.pk))
         return Response(output.data, status=202, headers={
-            "Location": reverse("batch-analysis-run-detail", args=[job.pk], request=request),
+            "Location": reverse("analysis-job-detail", args=[job.pk], request=request),
         })
 
     @action(detail=False, methods=["get"])
     def options(self, request):
-        query = BatchAnalysisOptionsQuerySerializer(data=request.query_params)
+        query = AnalysisJobOptionsQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         tests = batch_test_definitions(query.validated_data["batch"]).order_by("name", "id").values("id", "name")
         return Response({"tests": list(tests)})
@@ -93,7 +105,7 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
     @action(detail=True, methods=["get"])
     def items(self, request, pk=None):
         job = self.get_object()
-        query = BatchAnalysisItemsQuerySerializer(data=request.query_params)
+        query = AnalysisJobItemsQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         items = with_task_labels(job.items.all()).select_related("analysis").defer(
             "analysis__settings_snapshot", "analysis__error_message",
@@ -116,7 +128,7 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
         elif decision == "needs_review":
             items = items.exclude(normal)
         page = self.paginate_queryset(items)
-        output = BatchAnalysisTaskSerializer(page, many=True)
+        output = AnalysisJobTaskSerializer(page, many=True)
         return self.get_paginated_response(output.data)
 
     @action(detail=True, methods=["get"])
@@ -127,7 +139,7 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
             total=Count("pk"), anomaly=Count("pk", filter=Q(decision="anomaly")),
             normal=Count("pk", filter=Q(decision="normal")), unassessed=Count("pk", filter=Q(decision="unassessed")),
         )
-        query = BatchAnalysisSerialsQuerySerializer(data=request.query_params)
+        query = AnalysisJobSerialsQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         if search := query.validated_data.get("search"):
             matches = with_task_test_name(job.items.all()).alias(section_name=task_section_name()).filter(
@@ -166,7 +178,7 @@ class BatchAnalysisRunViewSet(ReadOnlyModelViewSet):
     @action(detail=True, methods=["get"])
     def pdf(self, request, pk=None):
         """Generate one serial's download on demand, without persisting a report."""
-        from algorithms.batch.pdf import build_serial_pdf
+        from algorithms.analysis_jobs.pdf import build_serial_pdf
 
         job = self.get_object()
         device_run_id = serializers.UUIDField().run_validation(request.query_params.get("device_run"))

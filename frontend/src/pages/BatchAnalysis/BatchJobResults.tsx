@@ -1,28 +1,28 @@
 import { Link } from '@umijs/max';
 import { Alert, Button, Input, Progress, Select, Spin, Table, Tabs, Tag } from 'antd';
 import { type Key, useEffect, useState } from 'react';
-import { type BatchAnalysisItem, type BatchAnalysisJob, batchAnalyses, batchTestLabel, type BatchDecisionFilter } from '@/services/batchAnalyses';
+import { type PlannedAnalysisTask, type AnalysisJob, analysisJobs, batchTestLabel, type BatchDecisionFilter } from '@/services/analysisJobs';
 import type { Page } from '@/services/definitions';
 import AnalysisResults from './AnalysisResults';
 import BatchReport from './reports/BatchReport';
 
 export const batchStatus = { queued: 'Queued', running: 'Running', completed: 'Completed', failed: 'Failed', interrupted: 'Interrupted' };
 const itemStatus = { pending: 'Pending', running: 'Running', failed: 'Failed', missing_test: 'Missing test', unconfigured: 'No model', interrupted: 'Interrupted', succeeded: 'Not assessed' };
-export const isBatchActive = (job: BatchAnalysisJob) => job.status === 'queued' || job.status === 'running';
+export const isBatchActive = (job: AnalysisJob) => job.status === 'queued' || job.status === 'running';
 
 export default function BatchJobResults({ id, batchId, refresh, canViewItems, canViewAnalysis, canViewWindows, canViewReport, onUpdate }: {
   id: string; batchId: string; refresh: number; canViewItems: boolean; canViewAnalysis: boolean; canViewWindows: boolean;
-  onUpdate: (job: BatchAnalysisJob) => void;
+  onUpdate: (job: AnalysisJob) => void;
   canViewReport: boolean;
 }) {
-  const [job, setJob] = useState<BatchAnalysisJob>();
+  const [job, setJob] = useState<AnalysisJob>();
   const [error, setError] = useState<string>();
   const [retry, setRetry] = useState(0);
   const [tick, setTick] = useState(0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [decision, setDecision] = useState<BatchDecisionFilter>('needs_review');
-  const [items, setItems] = useState<Page<BatchAnalysisItem>>();
+  const [items, setItems] = useState<Page<PlannedAnalysisTask>>();
   const [loading, setLoading] = useState(false);
   const [itemsError, setItemsError] = useState<string>();
   const [expanded, setExpanded] = useState<Key[]>([]);
@@ -32,7 +32,7 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const result = await batchAnalyses.detail(id, controller.signal);
+        const result = await analysisJobs.detail(id, controller.signal);
         if (controller.signal.aborted) return;
         setJob(result);
         setError(undefined);
@@ -52,7 +52,7 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
     if (!canViewItems) return () => controller.abort();
     setLoading(true);
     setItemsError(undefined);
-    batchAnalyses.items(id, page, search, decision, controller.signal).then((result) => {
+    analysisJobs.items(id, page, search, decision, controller.signal).then((result) => {
       if (!controller.signal.aborted) setItems(result);
     }).catch((failure) => {
       if (!controller.signal.aborted) setItemsError(failure instanceof Error ? failure.message : 'Could not load batch results.');
@@ -60,7 +60,7 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
     return () => controller.abort();
   }, [id, page, search, decision, tick, canViewItems]);
 
-  const resultTag = (item: BatchAnalysisItem) => {
+  const resultTag = (item: PlannedAnalysisTask) => {
     if (item.decision === 'anomaly') return <Tag color="error">Anomaly</Tag>;
     if (item.decision === 'normal') return <Tag color="success">Normal</Tag>;
     const failed = item.status === 'failed' || item.status === 'interrupted';
@@ -94,7 +94,7 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
           onChange={(value) => { setDecision(value); setPage(1); setExpanded([]); }} />
       </div>
       {itemsError && <Alert type="error" showIcon title={itemsError} action={<Button size="small" onClick={() => setTick((value) => value + 1)}>Retry</Button>} />}
-      <Table<BatchAnalysisItem> rowKey="id" size="small" dataSource={items?.results ?? []} loading={loading}
+      <Table<PlannedAnalysisTask> rowKey="id" size="small" dataSource={items?.results ?? []} loading={loading}
         scroll={{ x: 790 }} locale={{ emptyText: 'No matching results' }}
         pagination={{ current: page, pageSize: 20, total: items?.count ?? 0, showSizeChanger: false, hideOnSinglePage: true,
           onChange: (value) => { setPage(value); setExpanded([]); } }}

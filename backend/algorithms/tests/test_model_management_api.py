@@ -10,7 +10,7 @@ from django.test import override_settings
 from django.urls import reverse
 from rest_framework.test import APITransactionTestCase
 
-from algorithms.batch.jobs import process_next_job
+from algorithms.analysis_jobs.jobs import process_next_job
 from algorithms.models import Algorithm, AnalysisRun, ModelArtifact, ModelVersion, SectionModelConfig
 from algorithms.runtimes.lstm_ae import LSTMArchitecture, LSTMAutoencoder
 from algorithms.services.artifacts import register_weights
@@ -104,12 +104,12 @@ class ModelManagementApiTests(APITransactionTestCase):
         self.assertEqual([(row["id"], row["features"]) for row in options], [(version, ["current", "pressure"])])
         config = self.client.post(config_url, config_data, format="json")
         self.assertEqual(config.status_code, 201, config.data)
-        job = self.client.post(reverse("batch-analysis-run-list"), {
-            "batch": str(batch.pk), "test": str(test.pk), "generate_images": False,
+        job = self.client.post(reverse("analysis-job-list"), {
+            "batch": str(batch.pk), "tests": [str(test.pk)], "generate_images": False,
         }, format="json")
         self.assertEqual(job.status_code, 202, job.data)
         self.assertTrue(process_next_job())
-        analysis = AnalysisRun.objects.get(batch_task__job_id=job.data["id"])
+        analysis = AnalysisRun.objects.get(job_task__job_id=job.data["id"])
         self.assertEqual(analysis.status, "succeeded", analysis.error_message)
         self.assertEqual(list(analysis.windows.values_list("start_sample", "end_sample")), [(0, 2), (2, 4)])
 
