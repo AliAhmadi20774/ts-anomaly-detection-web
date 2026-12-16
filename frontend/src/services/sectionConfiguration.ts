@@ -20,6 +20,7 @@ export interface ModelOption {
   algorithm_key: string;
   algorithm_name: string;
   version: number;
+  display_name?: string;
   features: string[];
 }
 

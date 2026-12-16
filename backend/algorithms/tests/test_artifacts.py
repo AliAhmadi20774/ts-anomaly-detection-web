@@ -74,8 +74,8 @@ class ModelArtifactTests(TestCase):
         with second.file.open("rb") as stored:
             self.assertEqual(stored.read(), b"another device checkpoint")
 
-    def test_folder_is_required_for_new_files_and_cannot_escape_storage(self):
-        for folder in [None, "", "..", "../device1", "device1/other", "device1\\other", "/tmp", "x" * 65]:
+    def test_explicit_folder_cannot_escape_storage(self):
+        for folder in ["", "..", "../device1", "device1/other", "device1\\other", "/tmp", "x" * 65]:
             with self.subTest(folder=folder), self.assertRaises(ValidationError):
                 self.register(folder=folder)
         self.assertFalse(ModelArtifact.objects.exists())
@@ -180,11 +180,9 @@ class ModelArtifactTests(TestCase):
         source = self.root / "checkpoint"
         source.write_bytes(self.content)
         output = StringIO()
-        with self.assertRaises(CommandError):
-            call_command("register_model_weights", str(self.version.pk), str(source), stdout=output)
-        call_command("register_model_weights", str(self.version.pk), str(source), device_folder="device1", stdout=output)
+        call_command("register_model_weights", str(self.version.pk), str(source), stdout=output)
         self.assertIn(
-            "device1/lstm_ae/v1/weights.bin", output.getvalue(),
+            "lstm_ae/v1/weights.bin", output.getvalue(),
         )
         self.assertNotIn("SHA256", output.getvalue())
         with self.assertRaises(CommandError):

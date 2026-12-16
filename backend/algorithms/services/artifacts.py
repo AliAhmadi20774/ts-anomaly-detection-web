@@ -47,8 +47,8 @@ def register_weights(model_version_id, source: File, *, device_folder: str | Non
                      validate: bool = False) -> ModelArtifact:
     """Register private weights, optionally validating them before attachment.
 
-    Device folders organize storage without a device relationship in the database.
-    An existing file is compared directly on retries; weights cannot be replaced.
+    New files use the algorithm and version as their path. The optional folder
+    is for legacy imports. Retries compare the bytes at the registered path.
     """
     if device_folder is not None and (
         not isinstance(device_folder, str) or re.fullmatch(r"[\w-]{1,64}", device_folder) is None
@@ -75,20 +75,17 @@ def register_weights(model_version_id, source: File, *, device_folder: str | Non
                     raise ValidationError({"file": str(error)}) from error
             else:
                 version.full_clean()
-            destination = (
-                f"{device_folder}/{version.algorithm.key}/v{version.version}/weights.bin"
-                if device_folder is not None else None
-            )
+            destination = f"{version.algorithm.key}/v{version.version}/weights.bin"
+            if device_folder is not None:
+                destination = f"{device_folder}/{destination}"
             if version.weights_id:
                 artifact = version.weights
-                if destination is not None and artifact.file.name != destination:
+                if device_folder is not None and artifact.file.name != destination:
                     raise ValidationError("This version already has a file in another location; its folder cannot be replaced.")
                 if artifact.size_bytes != size:
                     raise ValidationError("This version already has different weights. Register a new model version.")
                 _ensure_file(artifact, snapshot, allow_create=False)
             else:
-                if destination is None:
-                    raise ValidationError("Specify a device folder when registering a new weights file.")
                 artifact = ModelArtifact(
                     file=destination,
                     size_bytes=size,

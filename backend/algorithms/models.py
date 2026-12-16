@@ -73,6 +73,10 @@ class ModelVersion(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     algorithm = models.ForeignKey(Algorithm, on_delete=models.PROTECT, related_name="model_versions")
     version = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    display_name = models.CharField(max_length=160, blank=True)
+    trained_for = models.ForeignKey(
+        "TestSection", on_delete=models.SET_NULL, null=True, blank=True, related_name="trained_models",
+    )
     architecture_params = models.JSONField(default=dict, blank=True, validators=[JsonObjectValidator()])
     input_spec = models.JSONField(validators=[InputSpecValidator()])
     preprocessing = models.JSONField(default=None, null=True, blank=True, validators=[PreprocessingValidator()])

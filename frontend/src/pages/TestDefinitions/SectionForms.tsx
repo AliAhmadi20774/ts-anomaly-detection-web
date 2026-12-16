@@ -80,7 +80,7 @@ export function ConfigurationForm({ section, config, models, signals, editable, 
   const [saving, setSaving] = useState(false);
   const modelId = Form.useWatch('model_version', form);
   const choices = useMemo(() => models.map<{ value: string; label: string; disabled?: boolean }>((model) => ({
-    value: model.id, label: `${model.algorithm_name} v${model.version} (${model.features.join(', ')})`,
+    value: model.id, label: `${model.display_name || model.algorithm_name} v${model.version} (${model.features.join(', ')})`,
   })).concat(config && !models.some((model) => model.id === config.model_version)
     ? [{ value: config.model_version, label: `${config.model_label} (current version)`, disabled: true }] : []), [models, config]);
   const selected = modelId ?? config?.model_version;

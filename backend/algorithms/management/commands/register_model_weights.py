@@ -15,7 +15,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("model_version", type=UUID)
         parser.add_argument("file", type=Path)
-        parser.add_argument("--device-folder", help="Storage folder only, for example device1; required for a new file.")
+        parser.add_argument("--device-folder", help="Optional storage prefix for legacy imports, for example device1.")
 
     def handle(self, *args, **options):
         try:

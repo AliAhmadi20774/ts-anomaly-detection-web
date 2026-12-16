@@ -48,11 +48,24 @@ class ModelManagementApiTests(APITransactionTestCase):
         torch.save(LSTMAutoencoder(LSTMArchitecture(hidden_size, 1, 0), features).state_dict(), checkpoint)
         return SimpleUploadedFile("checkpoint.pt", checkpoint.getvalue())
 
-    def upload(self, version, checkpoint, *, folder="bench"):
-        data = {"file": checkpoint}
-        if folder:
-            data["device_folder"] = folder
-        return self.client.post(reverse("managed-model-weights", args=[version]), data, format="multipart")
+    def upload(self, version, checkpoint):
+        return self.client.post(
+            reverse("managed-model-weights", args=[version]), {"file": checkpoint}, format="multipart",
+        )
+
+    def test_upload_uses_algorithm_and_version_to_store_weights(self):
+        version = self.create(version=12).data["id"]
+        checkpoint = self.weights()
+        contents = checkpoint.read()
+        checkpoint.seek(0)
+
+        response = self.upload(version, checkpoint)
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["status"], "ready")
+        artifact = ModelVersion.objects.get(pk=version).weights
+        self.assertEqual(artifact.file.name, "lstm_ae/v12/weights.bin")
+        self.assertEqual((self.media_root / artifact.file.name).read_bytes(), contents)
 
     def test_create_upload_assign_analyze_and_keep_original_report(self):
         created = self.create()
@@ -141,7 +154,7 @@ class ModelManagementApiTests(APITransactionTestCase):
         contents = stored_path.read_bytes()
         self.assertEqual(self.client.get(reverse("managed-model-detail", args=[version])).data["status"], "needs_validation")
         self.assertEqual(self.client.get(self.options_url).data["results"], [])
-        self.assertEqual(self.upload(version, self.weights(), folder=None).status_code, 400)
+        self.assertEqual(self.upload(version, self.weights()).status_code, 400)
         url = reverse("managed-model-validate-weights", args=[version])
         validated = self.client.post(url)
         self.assertEqual(validated.status_code, 200, validated.data)

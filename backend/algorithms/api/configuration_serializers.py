@@ -49,7 +49,7 @@ class ModelVersionOptionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ModelVersion
-        fields = ("id", "algorithm_key", "algorithm_name", "version", "features")
+        fields = ("id", "algorithm_key", "algorithm_name", "version", "display_name", "features")
 
 
 class TestSectionSerializer(serializers.ModelSerializer):
