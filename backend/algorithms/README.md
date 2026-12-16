@@ -348,7 +348,7 @@ promising identical stochastic reconstructions on a later run.
 ## Parallel batch execution
 
 ```python
-from algorithms.batch.execution import run_batch_analysis
+from algorithms.analysis_jobs.execution import run_batch_analysis
 
 # Every test, serial and named section configuration in an imported batch.
 result = run_batch_analysis(batch_id, max_workers=4)
@@ -432,14 +432,14 @@ Leaving the page does not cancel execution.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /api/batch-analysis-runs/` | Queue `{ "batch": "<uuid>", "tests": null }` for all tests, or send a nonempty list of test-definition UUIDs; returns `202` and `Location`. |
-| `GET /api/batch-analysis-runs/?batch=<uuid>` | Paginated history for an explicit batch. |
-| `GET /api/batch-analysis-runs/options/?batch=<uuid>` | Test choices belonging to the batch's device types, including missing expected tests. |
-| `GET /api/batch-analysis-runs/{id}/` | State and completed/failed/skipped item counts. |
-| `GET /api/batch-analysis-runs/{id}/items/` | Paginated rows; optional serial `search` and `decision=anomaly`, `normal`, `unassessed` or `needs_review`. |
-| `GET /api/batch-analysis-runs/{id}/serials/` | Serial decisions and whole-job summary. Use `all_rows=true` to return all matching serials in one response. |
-| `GET /api/batch-analysis-runs/{id}/report/?device_run=<uuid>` | One serial's tests, signal plots and saved section scores; the serial must belong to this job. |
-| `GET /api/batch-analysis-runs/{id}/pdf/?device_run=<uuid>` | Download one serial's PDF on demand. Requires report permissions; returns a private, non-cacheable attachment generated entirely in memory. |
+| `POST /api/analysis-jobs/` | Queue `{ "batch": "<uuid>", "tests": null }` for all tests, or send a nonempty list of test-definition UUIDs; returns `202` and `Location`. |
+| `GET /api/analysis-jobs/?batch=<uuid>` | Paginated history for an explicit batch. |
+| `GET /api/analysis-jobs/options/?batch=<uuid>` | Test choices belonging to the batch's device types, including missing expected tests. |
+| `GET /api/analysis-jobs/{id}/` | State and completed/failed/skipped item counts. |
+| `GET /api/analysis-jobs/{id}/items/` | Paginated rows; optional serial `search` and `decision=anomaly`, `normal`, `unassessed` or `needs_review`. |
+| `GET /api/analysis-jobs/{id}/serials/` | Serial decisions and whole-job summary. Use `all_rows=true` to return all matching serials in one response. |
+| `GET /api/analysis-jobs/{id}/report/?device_run=<uuid>` | One serial's tests, signal plots and saved section scores; the serial must belong to this job. |
+| `GET /api/analysis-jobs/{id}/pdf/?device_run=<uuid>` | Download one serial's PDF on demand. Requires report permissions; returns a private, non-cacheable attachment generated entirely in memory. |
 
 Reports read stored results without loading weights or running inference. Signal
 names/bindings, section bounds, sample rates and thresholds use saved settings;
@@ -452,11 +452,11 @@ measurements, drawing and screenshots share that chart's implementation. There i
 no separate legacy chart or standalone HTML. Test switching uses the same compact
 menu at the left of the chart in serial details and anomaly reports.
 
-`BatchAnalysisRun` records scope, requesting user, timestamps and lease.
-`BatchAnalysisTask` saves the ordered plan. Reports read the current device
+`AnalysisJob` records scope, requesting user, timestamps and lease.
+`AnalysisJobTask` saves the ordered plan. Reports read the current device
 serial, the selected test name and the section and configuration names saved
 when the analysis ran. Tasks without an analysis use the current configuration.
-An optional one-to-one link from `AnalysisRun.batch_task` correlates a committed
+An optional one-to-one link from `AnalysisRun.job_task` correlates a committed
 analysis even if its coordinator stops before updating the task. Existing single
 analysis history remains unchanged. Counts describe section/configuration tasks,
 not serials. `completed` means processing finished; skipped/failed rows are never
@@ -484,10 +484,10 @@ marked interrupted and is not automatically replayed. A user can review saved
 results and explicitly start another request. A fatal coordinator error marks the
 request failed and preserves completed work. This is not an automatic retry system.
 
-Reads require `algorithms.view_batchanalysisrun` and
+Reads require `algorithms.view_analysisjob` and
 `devices.view_measurementbatch`; item reads also require
-`algorithms.view_batchanalysistask`. Creation additionally requires
-`algorithms.add_batchanalysisrun`, `algorithms.add_analysisrun`,
+`algorithms.view_analysisjobtask`. Creation additionally requires
+`algorithms.add_analysisjob`, `algorithms.add_analysisrun`,
 `algorithms.view_analysisrun`, `algorithms.view_sectionmodelconfig` and
 `devices.view_testrun`, plus item-read permission. Sessions and CSRF follow the
 existing API. Run migrations before starting the updated backend.
@@ -752,22 +752,17 @@ normalization or architecture assumptions are embedded in this function.
 Register a file for an existing model version:
 
 ```powershell
-New-Item -ItemType Directory -Force ./backend/models/device1/lstm_ae/v1
-if (Test-Path ./backend/models/device1/lstm_ae/v1/weights.bin) { throw "File already exists; choose a new version." }
-Copy-Item -LiteralPath ./checkpoint -Destination ./backend/models/device1/lstm_ae/v1/weights.bin
+Copy-Item -LiteralPath ./checkpoint -Destination ./backend/models/checkpoint.pt
 docker compose up -d backend
-docker compose exec -T backend python manage.py register_model_weights <model-version-uuid> /app/models/device1/lstm_ae/v1/weights.bin --device-folder device1
+docker compose exec -T backend python manage.py register_model_weights <model-version-uuid> /app/models/checkpoint.pt
 ```
 
 The command copies bytes into private storage without deserializing checkpoints.
 Each version gets its own file under
-`<device-folder>/<algorithm-key>/v<version>/weights.bin` relative to the models root.
-For example, `device1/lstm_ae/v1/weights.bin`. Choose a distinct
-folder for each device; the folder does not need to exist in the device table.
-Folder names accept 1-64 letters, digits, underscores or hyphens, without path
-separators. `--device-folder` is required for new files; it can be omitted when
-checking an existing registration. Supplying another location does not move or
-replace an existing registered file.
+`<algorithm-key>/v<version>/weights.bin` relative to the models root, just like
+uploads in the Models page. The CLI accepts an optional `--device-folder`
+prefix for legacy imports. Registering weights again uses their existing path;
+an explicit different prefix does not move or replace the file.
 Repeating registration compares the stored bytes directly to the supplied file;
 different weights require a new model version. Files are not deduplicated across
 versions. There is no stored checksum or background integrity verification.
@@ -794,7 +789,7 @@ moving files or adding database relationships.
 
 **Generate anomaly images** is enabled by default. **Generate normal images** is
 an independent option and is off by default. The API accepts `generate_images`
-and `generate_normal_images` on `POST /api/batch-analysis-runs/`. Only selected
+and `generate_normal_images` on `POST /api/analysis-jobs/`. Only selected
 successful sections get a PNG. Input and mean reconstruction share one plot, with
 window boundaries, score labels and yellow/red bands from the two thresholds.
 Only bound model-input signals are plotted; there is no separate MSE panel.

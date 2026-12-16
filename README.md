@@ -49,10 +49,15 @@ available in Sections. For new settings or weights, create a new version.
 Listing models requires `algorithms.view_modelversion`; registration also
 requires `algorithms.manage_models`.
 
-Trained weights are organized in `backend/models/<device-folder>/<algorithm>/v<version>/weights.bin`.
+Use the Models filters to find versions by current section use, status, name,
+version or input. The **Used in** count opens the full section paths. **Edit
+details** lets model managers set a display name and an optional **Trained for**
+section independently of the sections that currently use the model.
+
+New uploads go to `backend/models/<algorithm>/v<version>/weights.bin`.
 Docker Compose mounts `./backend/models` at `/app/models` in the backend,
-so local files are visible inside Docker. The database keeps relative file paths
-and model metadata; device names are used for folder organization only.
+so local files are visible inside Docker. The database keeps the relative file
+path for each version, including the existing paths of legacy weights.
 
 See [the model storage walkthrough](backend/models/README.md) for the folder layout,
 the local-to-container mapping and registration steps. Model binaries are ignored

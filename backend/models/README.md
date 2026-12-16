@@ -5,28 +5,22 @@ mounts it into the backend container at `/app/models`.
 
 ```text
 backend/models/
-  device1/
-    lstm_ae/
-      v1/
-        weights.bin
-  device2/
-    lstm_ae/
-      v2/
-        weights.bin
+  lstm_ae/
+    v1/
+      weights.bin
 ```
 
-Device folders organize files only; there is no device field or relationship
-on `ModelVersion`. Version numbers remain unique per algorithm across all
-device folders. Choose a new version number when registering another set of
-weights for the same algorithm.
+New uploads use the algorithm key and version number to determine their path.
+Existing models with a folder prefix keep their stored paths. Choose a new
+version number when registering another set of weights for the same algorithm.
 
 ## The mapping
 
 | Location | Example |
 | --- | --- |
-| Project file | `backend/models/device1/lstm_ae/v1/weights.bin` |
-| File inside Docker | `/app/models/device1/lstm_ae/v1/weights.bin` |
-| Database `ModelArtifact.file` | `device1/lstm_ae/v1/weights.bin` |
+| Project file | `backend/models/lstm_ae/v1/weights.bin` |
+| File inside Docker | `/app/models/lstm_ae/v1/weights.bin` |
+| Database `ModelArtifact.file` | `lstm_ae/v1/weights.bin` |
 
 Compose uses a **bind mount**: the container sees this host directory directly.
 The mapping is configured in `compose.yaml`. The Dockerfile builds the program;
@@ -36,31 +30,24 @@ copy this directory's weights and restore the database together.
 
 ## Register a model, step by step
 
-Training takes place outside the application. Obtain the trained weights and
-create the model-version metadata first, including its algorithm, version,
-architecture parameters and input specification. Currently metadata is created
-through the Django shell; there is no model-management API or UI yet.
+Training takes place outside the application. In **Models**, create a new
+version with its architecture, ordered inputs, input rate and preprocessing.
+Choose **Upload weights**, select the checkpoint and click **Validate weights**.
+The app stores the file automatically. Once the status is **Ready**, select the
+version in a section configuration.
 
-For example, after creating `lstm_ae` version 1 for a new setup, run these
-PowerShell commands from the project root:
+For a version that already exists, you can also use the registration command.
+Put the source checkpoint in the mounted folder so Docker can read it:
 
 ```powershell
-# 1. Put the trained weights in their final local folder.
-New-Item -ItemType Directory -Force ./backend/models/device1/lstm_ae/v1
-if (Test-Path ./backend/models/device1/lstm_ae/v1/weights.bin) { throw "File already exists; choose a new version." }
-Copy-Item -LiteralPath ./trained-model.pt -Destination ./backend/models/device1/lstm_ae/v1/weights.bin
-
-# 2. Start/recreate the backend with the Compose mount.
-docker compose up -d backend
-
-# 3. Register the file with the UUID of the metadata record created above.
-docker compose exec backend python manage.py register_model_weights "MODEL_VERSION_ID" /app/models/device1/lstm_ae/v1/weights.bin --device-folder device1
+Copy-Item -LiteralPath ./trained-model.pt -Destination ./backend/models/trained-model.pt
+docker compose exec backend python manage.py register_model_weights "MODEL_VERSION_ID" /app/models/trained-model.pt
 ```
 
-The registration command reads and checks the file without loading or executing
-the neural network. Since the file is already at its destination, registration
-reuses it and stores its relative path and size. Repeating the command with the
-same weights checks the existing registration. There is no hashing.
+The command copies the checkpoint into its final path without loading the model.
+Run **Validate weights** in the Models page before using that version in a
+section. Repeating the command with the same weights checks the existing file.
+The CLI accepts an optional `--device-folder` prefix for legacy imports.
 
 Each version's weights should stay fixed. For new weights, create a new version
 and directory. Keep a backup before replacing files manually: changes in this

@@ -1,6 +1,6 @@
 # Database Models, UI Workflows, and Schema Reference
 
-This document is a comprehensive technical guide to all **18 domain database models** and **every database column** in the **Time-Series Anomaly Detection** platform. It begins from the end-user experience in the React/Ant Design Pro UI—explaining what each screen reads, validates, computes, and writes—and then provides deep coverage of the mathematical/time-domain mechanics, concurrency locks, historical immutability guarantees, and a complete field-by-field reference.
+This document is a comprehensive technical guide to all **19 domain database models** and **every database column** in the **Time-Series Anomaly Detection** platform. It begins from the end-user experience in the React/Ant Design Pro UI—explaining what each screen reads, validates, computes, and writes—and then provides deep coverage of the mathematical/time-domain mechanics, concurrency locks, historical immutability guarantees, and a complete field-by-field reference.
 
 > **Scope Note:** User-account and authentication model internals are intentionally excluded. Where domain tables carry an auditing foreign key (`recorded_by_id` or `requested_by_id`), only that column's role on the domain table is documented.
 
@@ -44,10 +44,11 @@ This document is a comprehensive technical guide to all **18 domain database mod
      - [`TestSection` (`test_sections`)](#testsection-test_sections)
      - [`SectionModelConfig` (`section_model_configs`)](#sectionmodelconfig-section_model_configs)
      - [`SectionModelInput` (`section_model_inputs`)](#sectionmodelinput-section_model_inputs)
-   - [5.3 `algorithms` App — Batch Jobs, Execution & Saved Results](#53-algorithms-app--batch-jobs-execution--saved-results)
-     - [`BatchAnalysisRun` (`batch_analysis_runs`)](#batchanalysisrun-batch_analysis_runs)
-     - [`BatchAnalysisTestSelection` (`batch_analysis_test_selections`)](#batchanalysistestselection-batch_analysis_test_selections)
-     - [`BatchAnalysisTask` (`batch_analysis_tasks`)](#batchanalysistask-batch_analysis_tasks)
+   - [5.3 `algorithms` App — Analysis Jobs, Execution & Saved Results](#53-algorithms-app--analysis-jobs-execution--saved-results)
+     - [`AnalysisJob` (`analysis_jobs`)](#analysisjob-analysis_jobs)
+     - [`AnalysisJobDeviceSelection` (`analysis_job_device_selections`)](#analysisjobdeviceselection-analysis_job_device_selections)
+     - [`AnalysisJobTestSelection` (`analysis_job_test_selections`)](#analysisjobtestselection-analysis_job_test_selections)
+     - [`AnalysisJobTask` (`analysis_job_tasks`)](#analysisjobtask-analysis_job_tasks)
      - [`AnalysisRun` (`analysis_runs`)](#analysisrun-analysis_runs)
      - [`WindowResult` (`window_results`)](#windowresult-window_results)
 6. [Permissions Matrix (Domain Models)](#6-permissions-matrix-domain-models)
@@ -58,14 +59,14 @@ This document is a comprehensive technical guide to all **18 domain database mod
 
 ### 1.1 Four-Layer Domain Breakdown
 
-All 18 models live in two Django apps—`devices` and `algorithms`—backed by PostgreSQL (`USE_TZ = True`, `TIME_ZONE = "UTC"`):
+All 19 domain models live in two Django apps—`devices` and `algorithms`—backed by PostgreSQL (`USE_TZ = True`, `TIME_ZONE = "UTC"`):
 
 | Layer | App | Models | Responsibility |
 | --- | --- | --- | --- |
 | **1. Equipment & Test Catalog** | `devices` | `DeviceType`, `TestDefinition`, `SignalDefinition` | Defines hardware families, the tests each family performs (plus nominal sample rate), and the named channels measured during each test. |
 | **2. Imported Measurements** | `devices` | `MeasurementBatch`, `DeviceRun`, `TestRun`, `SignalTrace` | Stores actual device recordings imported from `.dat` files: batch envelope, device serial numbers, per-test metadata/tables, and raw `float8[]` signal arrays. |
 | **3. ML Registry & Section Config** | `algorithms` | `Algorithm`, `ModelArtifact`, `ModelVersion`, `TestSection`, `SectionModelConfig`, `SectionModelInput` | Manages algorithm families, checkpoint files, versioned preprocessing/input contracts, sample intervals on tests, thresholds/runtime params, and feature-to-signal bindings. |
-| **4. Durable Batch Queue & Results** | `algorithms` | `BatchAnalysisRun`, `BatchAnalysisTestSelection`, `BatchAnalysisTask`, `AnalysisRun`, `WindowResult` | Manages async batch jobs, deterministic per-serial/section plans, immutable execution snapshots, optional diagnostic PNG references, and per-window anomaly scores. |
+| **4. Analysis Queue & Results** | `algorithms` | `AnalysisJob`, `AnalysisJobDeviceSelection`, `AnalysisJobTestSelection`, `AnalysisJobTask`, `AnalysisRun`, `WindowResult` | Manages async analysis jobs, deterministic per-serial/section plans, immutable execution snapshots, optional diagnostic PNG references, and per-window anomaly scores. |
 
 ### 1.2 End-to-End Lifecycle Diagram
 
@@ -94,10 +95,11 @@ flowchart TD
     end
 
     subgraph Execution ["3. Durable Batch Execution (Background Coordinator)"]
-        MB -->|"POST /api/batch-analysis-runs/"| BAR[BatchAnalysisRun]
-        BAR --> BATS[BatchAnalysisTestSelection]
+        DR --> BADS[AnalysisJobDeviceSelection]
+        BAR[AnalysisJob] --> BADS
+        BAR --> BATS[AnalysisJobTestSelection]
         TD --> BATS
-        BAR --> BAT[BatchAnalysisTask]
+        BAR --> BAT[AnalysisJobTask]
         DR --> BAT
         TR --> BAT
         SMC --> BAT
@@ -118,18 +120,18 @@ flowchart TD
 | **Signal definitions** | `/signal-definitions` | `/api/signal-definitions/` | `SignalDefinition`, `TestDefinition`, `DeviceType` | `SignalDefinition` (CRUD) |
 | **Models** (list, create, details) | `/models` | `/api/managed-models/` | `ModelVersion`, `Algorithm` | `ModelVersion` (Create) |
 | **Models** (upload/validate weights) | `/models` | `/api/managed-models/{id}/weights/`, `/validate-weights/` | `ModelVersion`, `Algorithm`, `ModelArtifact` | `ModelArtifact` (Create), `ModelVersion` (`weights`, `weights_validated_at`) |
-| **Sections** drawer (bounds + preview) | `/test-definitions` | `/api/test-sections/`, `/api/test-runs/?test=...`, `/api/test-runs/{id}/signals/...` | `TestSection`, `SectionModelConfig`, `TestRun`, `SignalTrace`, `SignalDefinition`, `BatchAnalysisTask`, `BatchAnalysisRun` | `TestSection` (CRUD) |
-| **Sections** drawer (model configs) | `/test-definitions` | `/api/section-configurations/`, `/api/model-versions/`, `/api/signal-definitions/` | `SectionModelConfig`, `SectionModelInput`, `ModelVersion`, `Algorithm`, `SignalDefinition`, `BatchAnalysisTask`, `BatchAnalysisRun` | `SectionModelConfig` (CRUD), `SectionModelInput` (Create/Update/Cascade Delete) |
+| **Sections** drawer (bounds + preview) | `/test-definitions` | `/api/test-sections/`, `/api/test-runs/?test=...`, `/api/test-runs/{id}/signals/...` | `TestSection`, `SectionModelConfig`, `TestRun`, `SignalTrace`, `SignalDefinition`, `AnalysisJobTask`, `AnalysisJob` | `TestSection` (CRUD) |
+| **Sections** drawer (model configs) | `/test-definitions` | `/api/section-configurations/`, `/api/model-versions/`, `/api/signal-definitions/` | `SectionModelConfig`, `SectionModelInput`, `ModelVersion`, `Algorithm`, `SignalDefinition`, `AnalysisJobTask`, `AnalysisJob` | `SectionModelConfig` (CRUD), `SectionModelInput` (Create/Update/Cascade Delete) |
 | **DAT file preview** (Preview) | `/dat-preview` | `POST /api/dat/preview/` | `DeviceType`, `TestDefinition`, `SignalDefinition` | *None* (in-memory validation only) |
 | **DAT file preview** (Import) | `/dat-preview` | `POST /api/dat/import/` | `DeviceType`, `TestDefinition`, `SignalDefinition` | `MeasurementBatch`, `DeviceRun`, `TestRun`, `SignalTrace` (Create) |
 | **Serial batches** | `/serial-batches` | `/api/measurement-batches/` | `MeasurementBatch`, `DeviceRun`, `DeviceType`, `TestRun`, `TestDefinition` | *None* (Read-only) |
 | **Batch details** | `/serial-batches/:batchId` | `/api/measurement-batches/{id}/` | `MeasurementBatch`, `DeviceRun`, `DeviceType`, `TestRun`, `TestDefinition` | *None* (Read-only) |
 | **Serial details** (table, plot, Excel, PDF) | `/serial-batches/:batchId/serials/:deviceId` | `/api/measurement-batches/{id}/`, `/api/test-runs/{id}/`, `/signals/`, `/signals/{traceId}/` | `MeasurementBatch`, `DeviceRun`, `TestRun`, `SignalTrace`, `SignalDefinition` | *None* (Client-side Excel & Print PDF) |
-| **Batch Anomaly Dashboard** (queue & poll) | `/serial-batches/:batchId/analysis` | `GET /options/`, `GET /`, `POST /api/batch-analysis-runs/` | `MeasurementBatch`, `DeviceRun`, `TestDefinition`, `TestRun`, `SectionModelConfig`, `BatchAnalysisRun`, `BatchAnalysisTestSelection`, `BatchAnalysisTask` | `BatchAnalysisRun`, `BatchAnalysisTestSelection`, `BatchAnalysisTask` (Create; background worker updates them + creates `AnalysisRun` & `WindowResult`) |
-| **Batch Dashboard → Report tab** | `/serial-batches/:batchId/analysis` | `/api/batch-analysis-runs/{id}/serials/` | `BatchAnalysisRun`, `BatchAnalysisTask`, `BatchAnalysisTestSelection`, `DeviceRun`, `TestDefinition`, `SectionModelConfig`, `AnalysisRun`, `WindowResult` | *None* |
-| **Batch Dashboard → Sections tab** | `/serial-batches/:batchId/analysis` | `/api/batch-analysis-runs/{id}/items/`, `/api/analysis-runs/{id}/`, `/windows/` | `BatchAnalysisTask`, `BatchAnalysisTestSelection`, `DeviceRun`, `TestDefinition`, `SectionModelConfig`, `AnalysisRun`, `WindowResult` | *None* |
-| **Batch Dashboard → Image / PDF** | `/serial-batches/:batchId/analysis` | `/api/batch-analysis-runs/{id}/image/?analysis=...`, `/pdf/?device_run=...` | `BatchAnalysisRun`, `BatchAnalysisTask`, `BatchAnalysisTestSelection`, `DeviceRun`, `DeviceType`, `AnalysisRun`, `WindowResult` | *None* (PNG read from `MEDIA_ROOT`; PDF built in memory) |
-| **Serial Report** (charts) | `/serial-batches/:batchId/analysis/:jobId/serials/:deviceId` | `/api/batch-analysis-runs/{id}/report/?device_run=...`, `/api/test-runs/{id}/signals/...` | `BatchAnalysisRun`, `BatchAnalysisTask`, `BatchAnalysisTestSelection`, `DeviceRun`, `DeviceType`, `AnalysisRun`, `WindowResult`, `TestRun`, `SignalTrace` | *None* |
+| **Batch Anomaly Dashboard** (queue & poll) | `/serial-batches/:batchId/analysis` | `GET /options/`, `GET /`, `POST /api/analysis-jobs/` | `MeasurementBatch`, `DeviceRun`, `TestDefinition`, `TestRun`, `SectionModelConfig`, `AnalysisJob`, `AnalysisJobDeviceSelection`, `AnalysisJobTestSelection`, `AnalysisJobTask` | Creates the job, its device and test selections, and its tasks; the worker updates the job and tasks and creates `AnalysisRun` and `WindowResult`. |
+| **Batch Dashboard → Report tab** | `/serial-batches/:batchId/analysis` | `/api/analysis-jobs/{id}/serials/` | `AnalysisJob`, `AnalysisJobTask`, `AnalysisJobTestSelection`, `DeviceRun`, `TestDefinition`, `SectionModelConfig`, `AnalysisRun`, `WindowResult` | *None* |
+| **Batch Dashboard → Sections tab** | `/serial-batches/:batchId/analysis` | `/api/analysis-jobs/{id}/items/`, `/api/analysis-runs/{id}/`, `/windows/` | `AnalysisJobTask`, `AnalysisJobTestSelection`, `DeviceRun`, `TestDefinition`, `SectionModelConfig`, `AnalysisRun`, `WindowResult` | *None* |
+| **Batch Dashboard → Image / PDF** | `/serial-batches/:batchId/analysis` | `/api/analysis-jobs/{id}/image/?analysis=...`, `/pdf/?device_run=...` | `AnalysisJob`, `AnalysisJobTask`, `AnalysisJobTestSelection`, `DeviceRun`, `DeviceType`, `AnalysisRun`, `WindowResult` | *None* (PNG read from `MEDIA_ROOT`; PDF built in memory) |
+| **Serial Report** (charts) | `/serial-batches/:batchId/analysis/:jobId/serials/:deviceId` | `/api/analysis-jobs/{id}/report/?device_run=...`, `/api/test-runs/{id}/signals/...` | `AnalysisJob`, `AnalysisJobTask`, `AnalysisJobTestSelection`, `DeviceRun`, `DeviceType`, `AnalysisRun`, `WindowResult`, `TestRun`, `SignalTrace` | *None* |
 
 ---
 
@@ -187,7 +189,7 @@ External training scripts produce model checkpoints outside the web app. The **M
    - On success, it saves the file into private storage, creates a **`ModelArtifact`** row (`file`, `size_bytes`), sets `ModelVersion.weights_id`, and stamps `ModelVersion.weights_validated_at = timezone.now()`.
    - Versions registered earlier via the CLI command `python manage.py register_model_weights` (which stores `ModelArtifact` without running PyTorch validation) display **Needs validation** (`weights != NULL`, `weights_validated_at == NULL`). Clicking **Validate weights** checks the existing artifact in place and stamps `weights_validated_at`.
    - Once `weights_validated_at` is set, the UI marks the version **Ready** (`ready`), making it selectable in **Sections**.
-   - Model versions are **immutable once created/attached**: neither the UI nor the API allows editing metadata or replacing weights; engineers create a new `ModelVersion` instead.
+   - The display name and training section can be edited as catalog metadata. Changes to the architecture, inputs, preprocessing, or attached weights require a new `ModelVersion`.
 
 ---
 
@@ -222,7 +224,7 @@ Clicking **Sections** on a test row in **Test definitions** opens `SectionsDrawe
    - On submit, `SectionModelConfigSerializer` atomically upserts one **`SectionModelInput`** row per feature (`feature_name` → `signal_id`), ensuring 1-to-1 coverage of `input_spec.features` and verifying every chosen `SignalDefinition` belongs to `section.test`.
    - Because `SectionModelInput` binds by `SignalDefinition.id` (UUID FK), later renaming a `SignalDefinition` never breaks the mapping.
 4. **Active-Job Edit Lock (`409 Conflict`)**:
-   - Every `POST`, `PATCH`, or `DELETE` on `TestSection` or `SectionModelConfig` acquires `SELECT ... FOR UPDATE` on the parent `TestDefinition` (`lock_test`) and rejects changes with HTTP `409 Conflict` if any `BatchAnalysisTask` for that test belongs to a `queued` or `running` `BatchAnalysisRun`.
+   - Every `POST`, `PATCH`, or `DELETE` on `TestSection` or `SectionModelConfig` acquires `SELECT ... FOR UPDATE` on the parent `TestDefinition` (`lock_test`) and rejects changes with HTTP `409 Conflict` if any `AnalysisJobTask` for that test belongs to a `queued` or `running` `AnalysisJob`.
 
 ---
 
@@ -263,7 +265,7 @@ In **DAT file preview** (`/dat-preview`), operators inspect and ingest `.dat` fi
    - Supports filtering by `DeviceType` (`devices__device_type`) and searching by `DeviceRun.serial_number`.
 2. **Batch details (`/serial-batches/:batchId`)**:
    - Fetches `/api/measurement-batches/{id}/`, displaying batch summary metrics and a searchable grid of `DeviceRun` cards (`serial_number` + count of `TestRun`s).
-   - Displays the **Anomaly detection** button (if user has `algorithms.view_batchanalysisrun`) linking to `/serial-batches/:batchId/analysis`.
+   - Displays the **Anomaly detection** button (if user has `algorithms.view_analysisjob`) linking to `/serial-batches/:batchId/analysis`.
 3. **Serial details (`/serial-batches/:batchId/serials/:deviceId`)**:
    - Left panel lists every **`TestRun`** on that `DeviceRun`, ordered by `-executed_at` (`TestDefinition.name` + `executed_at`).
    - Right panel (`TestResults` + `SerialActions`) uses `useTestData` to lazily fetch and cache per-run data:
@@ -271,55 +273,56 @@ In **DAT file preview** (`/dat-preview`), operators inspect and ingest `.dat` fi
      - **Plot signals**: Fetches `GET /api/test-runs/{id}/signals/` (list of `{id: SignalTrace.id, name, sample_count}`) and then `GET /api/test-runs/{id}/signals/{trace_id}/` in batches of 4 concurrent requests to load `SignalTrace.samples`. Renders `SignalChart` (ECharts) with client-side extrema downsampling (`signalPoints` in `sampling.ts`), pan/zoom, crosshair snapping to original sample index, point-to-point delta measurement, freehand/line annotations, and PNG screenshot capture.
      - **Excel export** (`completeExcel`): Fetches full details + raw `SignalTrace.samples` for the selected test (or all tests on that `DeviceRun`) and writes an `.xlsx` workbook with a `Summary` sheet (`TestRun` & `DeviceRun` metadata), `<Test> - Results` sheets (`flat_result_data`), and `<Test> - Raw Signals` sheets (all raw samples indexed `0..N-1`, automatically splitting across worksheets every 1,048,575 rows).
      - **PDF report** (`reportHtml` / `showPdfReport`): Builds a client-side print-ready HTML document containing `DeviceRun`/`TestRun` metadata and `flat_result_data` tables (without signal charts).
-   - **Deletion note:** While the UI does not expose a delete button for `TestRun`, `TestRunViewSet.perform_destroy` deletes a `TestRun` (cascading to its `SignalTrace`s unless blocked by `AnalysisRun` / `BatchAnalysisTask` `PROTECT` constraints) and cleans up the parent `DeviceRun` and `MeasurementBatch` if no sibling runs remain.
+   - **Deletion note:** While the UI does not expose a delete button for `TestRun`, `TestRunViewSet.perform_destroy` deletes a `TestRun` (cascading to its `SignalTrace`s unless blocked by `AnalysisRun` / `AnalysisJobTask` `PROTECT` constraints) and cleans up the parent `DeviceRun` and `MeasurementBatch` if no sibling runs remain.
 
 ---
 
 ### 2.6 Batch Anomaly Detection, Background Execution & Reports (`/serial-batches/:batchId/analysis`)
 
-Clicking **Anomaly detection** opens the standalone full-page **Batch Anomaly Dashboard** (`BatchAnalysisPage`):
+Clicking **Anomaly detection** opens the standalone full-page **Batch Anomaly Dashboard** (`BatchAnalysisPage`). The batch groups the original measurements; the job records which `DeviceRun`s to analyze. The current UI still submits one batch and selects all its device runs. The internal service accepts device runs from more than one batch; the UI and job creation API do not expose that selection yet.
 
-1. **Queuing a Batch Job (`BatchAnalysisRun`, `BatchAnalysisTestSelection`, `BatchAnalysisTask`)**:
-   - On load, `/api/batch-analysis-runs/options/?batch={batchId}` calls `batch_test_definitions(batch)` to return all `TestDefinition`s belonging to any `DeviceType` present in the batch's `DeviceRun`s (even if some serials are missing a `TestRun` for one of those tests).
+1. **Queuing an Analysis Job (`AnalysisJob`, `AnalysisJobDeviceSelection`, `AnalysisJobTestSelection`, `AnalysisJobTask`)**:
+   - On load, `/api/analysis-jobs/options/?batch={batchId}` calls `batch_test_definitions(batch)` to return all `TestDefinition`s belonging to any `DeviceType` present in the batch's `DeviceRun`s (even if some serials are missing a `TestRun` for one of those tests).
    - The user chooses:
      - **All tests** (`tests: null`, `all_tests: true`) or specific tests (`tests: [<uuid>, ...]`, `all_tests: false`).
      - **Generate anomaly images** (`generate_images`, default `true` in UI/API).
      - **Generate normal images** (`generate_normal_images`, default `false`).
-   - Clicking **Run analysis** sends `POST /api/batch-analysis-runs/`, which executes `create_batch_job()` atomically:
-     1. Locks `MeasurementBatch` (`select_for_update()`) and rejects with HTTP `409` (returning `job_id`) if an active (`queued`/`running`) `BatchAnalysisRun` already exists for this batch.
+   - Clicking **Run analysis** sends `POST /api/analysis-jobs/`. `create_batch_job()` resolves the batch into device runs and passes them to `create_analysis_job()`:
+     1. Locks the selected `DeviceRun` rows in ID order and rejects with HTTP `409` (returning `job_id`) if any selected device run already belongs to a queued or running job.
      2. Locks the selected `TestDefinition`s (`select_for_update()`) so sections/configs cannot change mid-planning.
-     3. Creates **`BatchAnalysisRun`** (`status="queued"`, `requested_by`, `all_tests`, image flags).
-     4. Bulk-creates **`BatchAnalysisTestSelection`** rows, capturing each selected `TestDefinition` and snapshotting its `test_name`.
-     5. Runs `_plan()` across every `DeviceRun` (ordered by `serial_number`, `id`) × every selected `TestDefinition` matching `serial.device_type` (ordered by `name`, `id`):
-        - No `TestRun` for `(serial, test)` → 1 **`BatchAnalysisTask`** (`status="missing_test"`, `test_run=NULL`, `config=NULL`).
-        - One or more `TestRun`s exist, but zero `SectionModelConfig`s exist on `test` → 1 **`BatchAnalysisTask`** per `TestRun` (`status="unconfigured"`, `config=NULL`).
-        - Otherwise → 1 **`BatchAnalysisTask`** (`status="pending"`) for each `(TestRun, SectionModelConfig)` ordered by `executed_at`, `TestSection.position`, `SectionModelConfig.name`.
+     3. Creates **`AnalysisJob`** (`status="queued"`, `requested_by`, `all_tests`, image flags) and stores its devices in **`AnalysisJobDeviceSelection`**.
+     4. Bulk-creates **`AnalysisJobTestSelection`** rows, capturing each selected `TestDefinition` and snapshotting its `test_name`.
+     5. Plans tasks across the selected `DeviceRun`s (ordered by `serial_number`, `id`) and each chosen `TestDefinition` matching their device type (ordered by `name`, `id`):
+        - No `TestRun` for `(serial, test)` → 1 **`AnalysisJobTask`** (`status="missing_test"`, `test_run=NULL`, `config=NULL`).
+        - One or more `TestRun`s exist, but zero `SectionModelConfig`s exist on `test` → 1 **`AnalysisJobTask`** per `TestRun` (`status="unconfigured"`, `config=NULL`).
+        - Otherwise → 1 **`AnalysisJobTask`** (`status="pending"`) for each `(TestRun, SectionModelConfig)` ordered by `executed_at`, `TestSection.position`, `SectionModelConfig.name`.
      6. Returns HTTP `202 Accepted` with `Location` header and wakes the embedded background coordinator thread (`_wake.set()`).
 2. **Background Coordinator & Parallel Inference (`AnalysisRun`, `WindowResult`)**:
-   - Each ASGI/WSGI server process starts one daemon thread (`start_batch_worker()`), claiming one `queued` `BatchAnalysisRun` at a time via `SELECT ... FOR UPDATE SKIP LOCKED` (so multiple web processes can analyze different batches concurrently without double-claiming the same batch).
-   - Transitioning `BatchAnalysisRun` to `running` sets `started_at` and `heartbeat_at`.
-   - `execute_batch_plan` creates a `ThreadPoolExecutor(max_workers=ANALYSIS_BATCH_WORKERS)`:
+   - Each ASGI/WSGI server process starts one daemon thread (`start_analysis_worker()`), claiming one `queued` `AnalysisJob` at a time via `SELECT ... FOR UPDATE SKIP LOCKED` so multiple processes cannot claim the same job.
+   - Transitioning `AnalysisJob` to `running` sets `started_at` and `heartbeat_at`.
+   - `execute_analysis_plan` creates a `ThreadPoolExecutor(max_workers=ANALYSIS_BATCH_WORKERS)`:
      - **Single shared signal snapshot**: `_load_signal_data` queries `SignalTrace.samples` once for the union of all `(test_run_id, signal_id)` pairs required by `pending` tasks (`SignalData.load`).
      - **Shared process-local model cache**: Tasks are grouped by `config_id`. Each worker loads the `ModelVersion` once via `ModelCache.get()` (keyed by version ID, algorithm key, architecture, input_spec, and artifact ID/file/size), transferring weights to CUDA GPU if available or CPU otherwise, guarded per model by an `inference_lock`.
      - **Cross-serial window batching**: Within a `config_id` group, windows from multiple serials' `TestRun`s are packed up to `SectionModelConfig.batch_size` before calling `predict_windows()`—amortizing GPU/CPU inference overhead while routing scores/reconstructions back to each task's own `AnalysisRun`. If a mixed batch fails, `_score_chunks` retries each task individually to isolate the failing serial.
-     - **Pre-execution commit**: `begin_analysis()` commits **`AnalysisRun`** (`status="running"`, copies of `threshold` & `critical_threshold`, and the full **`settings_snapshot`** JSON) *before* preprocessing or PyTorch execution starts, linking `batch_task_id` 1:1 to `BatchAnalysisTask`.
-     - **Atomic completion**: `save_analysis_result()` optionally renders and saves the PNG plot (`AnalysisRun.image`, or sets `AnalysisRun.image_error=True` on plot failure without failing numerical scoring), bulk-inserts all **`WindowResult`** rows (`batch_size=1000`), and updates `AnalysisRun` (`status="succeeded"`, `finished_at`) atomically. `BatchAnalysisTask` updates to `succeeded` and refreshes `BatchAnalysisRun.heartbeat_at`.
-     - **Failure isolation**: If one task fails (e.g., missing signal, NaN sample, section longer than recording), `save_analysis_failure()` rolls back/prevents window persistence, cleans up any uncommitted image, records `AnalysisRun.status="failed"` + diagnostic `error_message`, marks `BatchAnalysisTask.status="failed"`, and lets all other tasks finish normally.
-3. **Live Progress & History (`BatchAnalysisRun` polling)**:
-   - Leaving the dashboard never stops the job. Reopening it loads `/api/batch-analysis-runs/?batch={batchId}` (history selector) and polls active (`queued`/`running`) jobs every 2 seconds for `total_count`, `completed_count`, `failed_count`, and `skipped_count`.
-4. **Report Tab (`BatchReport` via `/api/batch-analysis-runs/{id}/serials/`)**:
+     - **Pre-execution commit**: `begin_analysis()` commits **`AnalysisRun`** (`status="running"`, copies of `threshold` & `critical_threshold`, and the full **`settings_snapshot`** JSON) *before* preprocessing or PyTorch execution starts, linking `job_task_id` 1:1 to `AnalysisJobTask`.
+     - **Atomic completion**: `save_analysis_result()` optionally renders and saves the PNG plot (`AnalysisRun.image`, or sets `AnalysisRun.image_error=True` on plot failure without failing numerical scoring), bulk-inserts all **`WindowResult`** rows (`batch_size=1000`), and updates `AnalysisRun` (`status="succeeded"`, `finished_at`) atomically. `AnalysisJobTask` updates to `succeeded` and refreshes `AnalysisJob.heartbeat_at`.
+     - **Failure isolation**: If one task fails (e.g., missing signal, NaN sample, section longer than recording), `save_analysis_failure()` rolls back/prevents window persistence, cleans up any uncommitted image, records `AnalysisRun.status="failed"` + diagnostic `error_message`, marks `AnalysisJobTask.status="failed"`, and lets all other tasks finish normally.
+3. **Live Progress & History (`AnalysisJob` polling)**:
+   - Leaving the dashboard never stops the job. Reopening it loads `/api/analysis-jobs/?batch={batchId}` and polls active (`queued`/`running`) jobs every 2 seconds for `total_count`, `completed_count`, `failed_count`, and `skipped_count`. The history lists jobs whose selected device runs all belong to that batch.
+   - A job response includes a derived `batch` value when its selected device runs belong to exactly one batch; otherwise it returns `null`. Reports use the job ID and `DeviceRun` ID, so the same serial recorded in two batches remains two separate results.
+4. **Report Tab (`BatchReport` via `/api/analysis-jobs/{id}/serials/`)**:
    - Displays one row per `DeviceRun` participating in the job, with search (matching `serial_number`, `test_name`, or `section_name`), status filter (`all`, `needs_review`, `anomaly`, `normal`, `unassessed`), test filter, and sort (`serial`, `anomalous_sections`, `severity` = distinct anomalous tests).
    - **Serial decision rule (`report_serials`)**:
      - `"anomaly"` if any `succeeded` task has `>= 1` `WindowResult` with `status="anomaly"`.
-     - `"normal"` **only** if every planned `BatchAnalysisTask` for that `DeviceRun` has `status="succeeded"` AND at least one `WindowResult` (so `missing_test`, `unconfigured`, `failed`, `interrupted`, `pending`, or `running` tasks prevent a false normal).
+     - `"normal"` **only** if every planned `AnalysisJobTask` for that `DeviceRun` has `status="succeeded"` AND at least one `WindowResult` (so `missing_test`, `unconfigured`, `failed`, `interrupted`, `pending`, or `running` tasks prevent a false normal).
      - `"unassessed"` otherwise.
-   - **Images column (`ImageLinks`)**: Lists PNG links (`/api/batch-analysis-runs/{id}/image/?analysis={analysis_id}`) *only* for `succeeded` tasks that have anomalous windows and a saved `AnalysisRun.image`. Shows up to 3 links inline with a `+N` expander; tracks which images the current user has opened in browser `localStorage` (`anomaly-images-opened:<userId>:<jobId>`) to mark visited links gray with a checkmark. If `image_error` occurred on an anomalous analysis, displays `Image generation failed (N)`.
-   - **Reports column**: Links to **Open all charts** (`SerialReport`) and **PDF** (`SerialPdfButton` → `GET /api/batch-analysis-runs/{id}/pdf/?device_run={deviceId}`), which generates a landscape A4 PDF entirely in memory via ReportLab using saved `AnalysisRun` snapshots, `WindowResult` intervals, and saved anomalous PNGs.
+   - **Images column (`ImageLinks`)**: Lists PNG links (`/api/analysis-jobs/{id}/image/?analysis={analysis_id}`) *only* for `succeeded` tasks that have anomalous windows and a saved `AnalysisRun.image`. Shows up to 3 links inline with a `+N` expander; tracks which images the current user has opened in browser `localStorage` (`anomaly-images-opened:<userId>:<jobId>`) to mark visited links gray with a checkmark. If `image_error` occurred on an anomalous analysis, displays `Image generation failed (N)`.
+   - **Reports column**: Links to **Open all charts** (`SerialReport`) and **PDF** (`SerialPdfButton` → `GET /api/analysis-jobs/{id}/pdf/?device_run={deviceId}`), which generates a landscape A4 PDF entirely in memory via ReportLab using saved `AnalysisRun` snapshots, `WindowResult` intervals, and saved anomalous PNGs.
 5. **Sections Tab (`BatchJobResults` + `AnalysisResults`)**:
-   - Paginated table of individual `BatchAnalysisTask` rows (default filter: `needs_review`, showing anomalies + unassessed/failed/skipped items).
+   - Paginated table of individual `AnalysisJobTask` rows (default filter: `needs_review`, showing anomalies + unassessed/failed/skipped items).
    - Expanding a row calls `GET /api/analysis-runs/{analysis_id}/` and `GET /api/analysis-runs/{analysis_id}/windows/` (page size 20 in UI, max 100 in API), letting the user filter windows by `All windows` / `Anomalies only` / `Normal only` and inspect `Start (s)`, `End (s)`, `Score`, and `Result` (`Normal`, `Warning`, `Critical`, or `Anomaly`).
 6. **Serial Report Page (`/serial-batches/:batchId/analysis/:jobId/serials/:deviceId`)**:
-   - Calls `GET /api/batch-analysis-runs/{id}/report/?device_run={deviceId}` (which groups tasks by `(test_run_id, test_id)`, builds merged `anomaly_ranges`, `warning_ranges`, `critical_ranges` from `WindowResult`, and identifies `SignalTrace` `trace_id`s from `AnalysisRun.settings_snapshot["inputs"]`).
+   - Calls `GET /api/analysis-jobs/{id}/report/?device_run={deviceId}` (which groups tasks by `(test_run_id, test_id)`, builds merged `anomaly_ranges`, `warning_ranges`, `critical_ranges` from `WindowResult`, and identifies `SignalTrace` `trace_id`s from `AnalysisRun.settings_snapshot["inputs"]`).
    - Fetches raw `SignalTrace.samples` via `useTestData` and renders `SignalChart` with section boundaries and yellow (`warning`) / red (`critical`) interval bands—zero model weights loaded and zero inference re-executed.
 
 ---
@@ -390,41 +393,41 @@ Each `WindowResult` stores `status` (`"normal"` or `"anomaly"`), while `severity
 The schema is explicitly designed so editing definitions, sections, thresholds, or model assignments **never corrupts or rewrites past results**:
 
 - **`TestRun.sample_rate_hz`**: Copied from `TestDefinition.sample_rate_hz` on insert and marked `editable=False`. Changing a test definition's sampling rate later does not alter past waveforms or `WindowResult` timestamps.
-- **`BatchAnalysisTestSelection.test_name`**: Snapshots `TestDefinition.name` when the job is queued so renaming a test does not rename historical jobs.
+- **`AnalysisJobTestSelection.test_name`**: Snapshots `TestDefinition.name` when the job is queued so renaming a test does not rename historical jobs.
 - **`AnalysisRun.threshold`, `critical_threshold`, `model_version_id`, and `settings_snapshot`**: Copied atomically from `SectionModelConfig`, `TestSection`, `SectionModelInput`, and `ModelVersion` before execution begins. Even if a user later edits thresholds, changes section bounds, swaps a section's model version, or deletes an old `SectionModelConfig` (where allowed), past reports read their labels, bounds, signal names, and thresholds from `AnalysisRun`.
-- **Normalized Schema Without Duplicate Live Fields**: Earlier migrations removed redundant columns (`BatchAnalysisTask` label columns in `0020`, `AnalysisRun.source_sample_rate_hz` in `0021`); labels are resolved cleanly via SQL `Coalesce` preferring `AnalysisRun.settings_snapshot` / `BatchAnalysisTestSelection.test_name` over live catalog names, and rates come directly from `TestRun.sample_rate_hz`.
+- **Normalized Schema Without Duplicate Live Fields**: Earlier migrations removed redundant columns (`AnalysisJobTask` label columns in `0020`, `AnalysisRun.source_sample_rate_hz` in `0021`); labels are resolved cleanly via SQL `Coalesce` preferring `AnalysisRun.settings_snapshot` / `AnalysisJobTestSelection.test_name` over live catalog names, and rates come directly from `TestRun.sample_rate_hz`.
 
 ### 4.2 Referential Integrity (`PROTECT` vs `CASCADE`)
 
 - **Protected Links (`ON DELETE PROTECT`)**:
   - `DeviceType` ← `TestDefinition`, `DeviceRun`
-  - `TestDefinition` ← `SignalDefinition`, `TestRun`, `TestSection`, `BatchAnalysisTestSelection`, `BatchAnalysisTask`
+  - `TestDefinition` ← `SignalDefinition`, `TestRun`, `TestSection`, `AnalysisJobTestSelection`, `AnalysisJobTask`
   - `SignalDefinition` ← `SignalTrace`, `SectionModelInput`
-  - `MeasurementBatch` ← `DeviceRun`, `BatchAnalysisRun`
-  - `DeviceRun` ← `TestRun`, `BatchAnalysisTask`
-  - `TestRun` ← `BatchAnalysisTask`, `AnalysisRun`
+  - `MeasurementBatch` ← `DeviceRun`
+  - `DeviceRun` ← `TestRun`, `AnalysisJobDeviceSelection`, `AnalysisJobTask`
+  - `TestRun` ← `AnalysisJobTask`, `AnalysisRun`
   - `Algorithm` ← `ModelVersion`
   - `ModelArtifact` ← `ModelVersion`
   - `ModelVersion` ← `SectionModelConfig`, `AnalysisRun`
   - `TestSection` ← `SectionModelConfig`
-  - `SectionModelConfig` ← `BatchAnalysisTask`, `AnalysisRun`
-  - `BatchAnalysisTask` ← `AnalysisRun` (1:1)
+  - `SectionModelConfig` ← `AnalysisJobTask`, `AnalysisRun`
+  - `AnalysisJobTask` ← `AnalysisRun` (1:1)
   - Attempting to delete any protected parent returns HTTP `409 Conflict` (`RecordInUse`).
 - **Cascading Links (`ON DELETE CASCADE`)**:
   - `TestRun` → `SignalTrace`
   - `SectionModelConfig` → `SectionModelInput`
-  - `BatchAnalysisRun` → `BatchAnalysisTestSelection`, `BatchAnalysisTask` *(note: if tasks already produced `AnalysisRun`s, `AnalysisRun.batch_task` `PROTECT` prevents accidental deletion)*
+  - `AnalysisJob` → `AnalysisJobDeviceSelection`, `AnalysisJobTestSelection`, `AnalysisJobTask` *(note: if tasks already produced `AnalysisRun`s, `AnalysisRun.job_task` `PROTECT` prevents accidental deletion)*
   - `AnalysisRun` → `WindowResult`
 - **API Application-Level Cleanup (`TestRunViewSet.perform_destroy`)**:
-  - Deleting a `TestRun` deletes its `SignalTrace`s (via `CASCADE`), and if its parent `DeviceRun` now has zero remaining `TestRun`s, deletes the `DeviceRun` (and similarly deletes `MeasurementBatch` if it now has zero `DeviceRun`s).
+   - Deleting a `TestRun` deletes its `SignalTrace`s (via `CASCADE`) and removes an empty parent `DeviceRun` and `MeasurementBatch`. A device selection or task can block deletion of the device run, in which case the transaction rolls back.
 
 ### 4.3 Concurrency Locking & Worker Lease Recovery
 
-- **One Active Job per Batch**: Enforced both by row-locking `MeasurementBatch` (`select_for_update()`) inside `create_batch_job` and by the PostgreSQL partial unique index `batch_analysis_one_active` on `BatchAnalysisRun(batch_id)` `WHERE status IN ('queued', 'running')`.
-- **Section Edit Lock**: Editing or deleting `TestSection` or `SectionModelConfig` locks `TestDefinition` (`select_for_update()`) and checks `BatchAnalysisTask` for active (`queued`/`running`) jobs touching that test (`ConfigurationInUse` → HTTP `409`).
+- **One active job per device run**: `create_analysis_job` locks the selected `DeviceRun` rows in ID order before checking for overlapping queued or running jobs and saving the selection.
+- **Section Edit Lock**: Editing or deleting `TestSection` or `SectionModelConfig` locks `TestDefinition` (`select_for_update()`) and checks `AnalysisJobTask` for active (`queued`/`running`) jobs touching that test (`ConfigurationInUse` → HTTP `409`).
 - **Stale Job Recovery (No Auto-Replay)**:
-  - Before claiming the next `queued` job (`select_for_update(skip_locked=True)`), `interrupt_stale_jobs()` finds any `running` `BatchAnalysisRun` whose `heartbeat_at < now() - ANALYSIS_BATCH_LEASE_SECONDS` (default 120s).
-  - It marks those jobs `status="interrupted"`, `finished_at=now()`, reconciles any `BatchAnalysisTask` whose linked `AnalysisRun` already committed as `succeeded` or `failed`, marks remaining `pending`/`running` tasks as `interrupted`, and fails any stranded `running` `AnalysisRun` with `"Batch worker lease expired."`.
+  - Before claiming the next `queued` job (`select_for_update(skip_locked=True)`), `interrupt_stale_jobs()` finds any `running` `AnalysisJob` whose `heartbeat_at < now() - ANALYSIS_BATCH_LEASE_SECONDS` (default 120s).
+  - It marks those jobs `status="interrupted"`, `finished_at=now()`, reconciles any `AnalysisJobTask` whose linked `AnalysisRun` already committed as `succeeded` or `failed`, marks remaining `pending`/`running` tasks as `interrupted`, and fails any stranded `running` `AnalysisRun` with `"Batch worker lease expired."`.
   - Interrupted jobs are **never automatically replayed**; operators inspect saved results and explicitly trigger a new batch run if needed.
 
 ---
@@ -459,7 +462,7 @@ The schema is explicitly designed so editing definitions, sections, thresholds, 
   - `UNIQUE (device_type_id, name)` (`test_definitions_device_type_name_unique`)
   - `CHECK (length(btrim(name)) > 0)` (`test_definitions_name_check`)
   - `CHECK (sample_rate_hz > 0 AND sample_rate_hz < 'Infinity')` (`test_definitions_sample_rate_valid`)
-- **UI & API:** Full CRUD at `/api/test-definitions/` (**Test definitions** page). Parent of `SignalDefinition`, `TestRun`, `TestSection`, `BatchAnalysisTestSelection`, and `BatchAnalysisTask` (`PROTECT`).
+- **UI & API:** Full CRUD at `/api/test-definitions/` (**Test definitions** page). Parent of `SignalDefinition`, `TestRun`, `TestSection`, `AnalysisJobTestSelection`, and `AnalysisJobTask` (`PROTECT`).
 
 | Column (`ORM Field`) | Type | Constraints / Defaults | Role & Operational Details |
 | --- | --- | --- | --- |
@@ -491,7 +494,7 @@ The schema is explicitly designed so editing definitions, sections, thresholds, 
 
 - **Purpose:** Represents one received batch of measurement data (created when importing one or more `.dat` files together), grouping all imported `DeviceRun` serials under one receipt timestamp.
 - **Ordering:** `["-created_at", "-id"]`
-- **UI & API:** Read-only API `/api/measurement-batches/` (**Serial batches** & **Batch details** pages). Created by `POST /api/dat/import/` (or implicitly when creating a standalone `TestRun`). Target of `BatchAnalysisRun`.
+- **UI & API:** Read-only API `/api/measurement-batches/` (**Serial batches** & **Batch details** pages). Created by `POST /api/dat/import/` (or implicitly when creating a standalone `TestRun`). Groups the imported `DeviceRun` records.
 
 | Column (`ORM Field`) | Type | Constraints / Defaults | Role & Operational Details |
 | --- | --- | --- | --- |
@@ -560,7 +563,7 @@ The schema is explicitly designed so editing definitions, sections, thresholds, 
 
 | Column (`ORM Field`) | Type | Constraints / Defaults | Role & Operational Details |
 | --- | --- | --- | --- |
-| `id` | `uuid` | PK, `default=uuid4`, non-editable | Unique identifier for the signal trace. Exposed as `id` in `/test-runs/{id}/signals/` and as `trace_id` in `/batch-analysis-runs/{id}/report/`. |
+| `id` | `uuid` | PK, `default=uuid4`, non-editable | Unique identifier for the signal trace. Exposed as `id` in `/test-runs/{id}/signals/` and as `trace_id` in `/analysis-jobs/{id}/report/`. |
 | `test_run_id` (`test_run`) | `uuid` | FK → `TestRun.id`, `ON DELETE CASCADE`, required | Owning test execution. Deleting a `TestRun` removes all its `SignalTrace` rows. |
 | `signal_definition_id` (`signal_definition`) | `uuid` | FK → `SignalDefinition.id`, `ON DELETE PROTECT`, required | Identifies which physical channel these samples represent. |
 | `samples` | `float8[]` | PostgreSQL `ArrayField(FloatField)`, required | Raw ordered floating-point sample array (`ProtoSignal.data`). Sliced by `[TestSection.start_sample : TestSection.end_sample]` during inference and required to be non-empty, finite, and equal-length across bound features. |
@@ -621,6 +624,8 @@ The schema is explicitly designed so editing definitions, sections, thresholds, 
 | `id` | `uuid` | PK, `default=uuid4`, non-editable | Unique identifier for this trained model version. |
 | `algorithm_id` (`algorithm`) | `uuid` | FK → `Algorithm.id`, `ON DELETE PROTECT`, required | Algorithm family this version implements. |
 | `version` | `int` | `PositiveIntegerField` (`>= 1`); unique per `algorithm` | Version number displayed as `v<version>`. Changing weights, architecture, inputs, or preprocessing requires creating a new version. |
+| `display_name` | `varchar(160)` | Blank allowed | Optional name for finding and recognizing a version in the model catalog. |
+| `trained_for_id` (`trained_for`) | `uuid` | FK → `TestSection.id`, `ON DELETE SET NULL`, nullable | Optional record of the section the version was trained for. Actual use is configured separately through `SectionModelConfig`. |
 | `architecture_params` | `jsonb` | `default=dict`, `blank=True`, `JsonObjectValidator` | Algorithm-specific dimensions validated against the checkpoint. For `lstm_ae`: `{"hidden_size": int >= 1, "num_layers": int >= 1, "dropout": float 0..1}`. |
 | `input_spec` | `jsonb` | Required JSON object (`InputSpecValidator`) | Declares `features` (non-empty unique list of trimmed feature names in exact tensor column order) and optional `sample_rate_hz` (required when registering through UI/API `validate_version_setup`). |
 | `preprocessing` | `jsonb` | Nullable (`default=None`), `blank=True`, `PreprocessingValidator` | Schema-1 ordered preprocessing pipeline. `SQL NULL` means unconfigured (blocked from inference). UI registration requires at least one `window` step. |
@@ -718,25 +723,26 @@ The schema is explicitly designed so editing definitions, sections, thresholds, 
 
 ---
 
-### 5.3 `algorithms` App — Batch Jobs, Execution & Saved Results
+### 5.3 `algorithms` App — Analysis Jobs, Execution & Saved Results
 
-#### `BatchAnalysisRun` (`batch_analysis_runs`)
+#### `AnalysisJob` (`analysis_jobs`)
 
-- **Purpose:** Durable asynchronous job record representing one batch anomaly detection request over a `MeasurementBatch`, surviving browser navigation and server restarts.
+- **Purpose:** Durable asynchronous job record for anomaly detection over selected `DeviceRun` records, surviving browser navigation and server restarts.
 - **Ordering:** `["-created_at", "-id"]`
 - **Indexes & Constraints:**
-  - Indexes on `(batch_id, -created_at)` (`batch_analysis_created_idx`) and `(status, created_at)` (`batch_analysis_queue_idx`)
-  - Partial unique constraint `batch_analysis_one_active`: `UNIQUE (batch_id) WHERE status IN ('queued', 'running')`
-  - `CHECK (status IN ('queued', 'running', 'completed', 'failed', 'interrupted'))` (`batch_analysis_status_valid`)
-  - ORM M2M: `tests = ManyToManyField("devices.TestDefinition", through="BatchAnalysisTestSelection")`
-- **UI & API:** `/api/batch-analysis-runs/` (**Batch Anomaly Dashboard**).
+  - Index on `(status, created_at)` (`analysis_job_queue_idx`)
+  - `CHECK (status IN ('queued', 'running', 'completed', 'failed', 'interrupted'))` (`analysis_job_status_valid`)
+  - ORM M2M: `tests = ManyToManyField("devices.TestDefinition", through="AnalysisJobTestSelection")`
+  - ORM M2M: `device_runs = ManyToManyField("devices.DeviceRun", through="AnalysisJobDeviceSelection")`
+- **UI & API:** `/api/analysis-jobs/` (**Batch Anomaly Dashboard**). The API still accepts `batch` to select all device runs in a batch; there is no `batch_id` column on the job.
+- **Migration `0023_analysis_job_device_targets`:** Creates one selection for each device run in each old job's batch before removing the old `batch_id` foreign key. It keeps the existing job IDs, tasks, and saved analysis results.
+- **Migration `0024_rename_analysis_jobs`:** Renames the four job models, their tables, and the `AnalysisRun.job_task` link in place. Existing job IDs, results, and permission grants are preserved.
 
 | Column (`ORM Field`) | Type | Constraints / Defaults | Role & Operational Details |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK, `default=uuid4`, non-editable | Unique identifier for the batch job. |
-| `batch_id` (`batch`) | `uuid` | FK → `MeasurementBatch.id`, `ON DELETE PROTECT`, required | Target measurement batch analyzed by this job. |
 | `requested_by_id` (`requested_by`) | `bigint` | FK → `AUTH_USER_MODEL`, `ON DELETE PROTECT`, required | Foreign key to the authenticated user who clicked **Run analysis**. |
-| `all_tests` | `boolean` | `default=True`, required | `true` when all test definitions for the batch's device types were requested (`tests: null`); `false` when an explicit subset was chosen. |
+| `all_tests` | `boolean` | `default=True`, required | `true` when all test definitions for the selected device types were requested (`tests: null`); `false` when an explicit subset was chosen. |
 | `generate_images` | `boolean` | DB `default=False` (API/UI default `true`) | Enables generating and storing `AnalysisRun.image` PNG plots for successful **anomalous** sections. |
 | `generate_normal_images` | `boolean` | DB/API/UI `default=False` | Independently enables generating and storing `AnalysisRun.image` PNG plots for successful **normal** sections (omitted from the **Report → Images** table, stored privately on disk). |
 | `status` | `varchar(16)` | `default="queued"`, choices: `queued`, `running`, `completed`, `failed`, `interrupted` | Job state. `queued` → `running` when claimed by coordinator; `completed` when all tasks finish (even if individual tasks failed or were skipped); `failed` on fatal coordinator error; `interrupted` when `heartbeat_at` lease expires. |
@@ -747,35 +753,48 @@ The schema is explicitly designed so editing definitions, sections, thresholds, 
 
 ---
 
-#### `BatchAnalysisTestSelection` (`batch_analysis_test_selections`)
+#### `AnalysisJobDeviceSelection` (`analysis_job_device_selections`)
 
-- **Purpose:** Through-table connecting `BatchAnalysisRun` to the `TestDefinition`s targeted by that job, freezing each test's name at the moment the job was queued.
+- **Purpose:** Records which device runs were selected, including a device run with no task for the chosen tests. A `AnalysisJobTask` records a specific piece of work for one of those device runs.
+- **Constraint:** Unique `(job_id, device_run_id)` (`analysis_job_device_unique`).
+
+| Column (`ORM Field`) | Type | Constraints / Defaults | Role & Operational Details |
+| --- | --- | --- | --- |
+| `id` | `bigint` | PK, auto-generated | Unique selection row. |
+| `job_id` (`job`) | `uuid` | FK → `AnalysisJob.id`, `ON DELETE CASCADE`, required | Job that selected the device run. |
+| `device_run_id` (`device_run`) | `uuid` | FK → `DeviceRun.id`, `ON DELETE PROTECT`, required | Selected device recording. Its `batch_id` points to the original measurement batch. |
+
+---
+
+#### `AnalysisJobTestSelection` (`analysis_job_test_selections`)
+
+- **Purpose:** Through-table connecting `AnalysisJob` to the `TestDefinition`s targeted by that job, freezing each test's name at the moment the job was queued.
 - **Ordering:** `["test_name", "test_id"]`
-- **Constraints:** `UNIQUE (job_id, test_id)` (`batch_analysis_test_unique`)
-- **UI & API:** Serialized in `BatchAnalysisRun.tests` (`{id, name}`) for history labels, and queried by `with_task_test_name()` so **Report**, **Sections**, **Serial Report**, and **PDF** display the historical test name.
+- **Constraints:** `UNIQUE (job_id, test_id)` (`analysis_job_test_unique`)
+- **UI & API:** Serialized in `AnalysisJob.tests` (`{id, name}`) for history labels, and queried by `with_task_test_name()` so **Report**, **Sections**, **Serial Report**, and **PDF** display the historical test name.
 
 | Column (`ORM Field`) | Type | Constraints / Defaults | Role & Operational Details |
 | --- | --- | --- | --- |
 | `id` | `bigint` | PK (`BigAutoField`), auto-increment | Surrogate row identifier. |
-| `job_id` (`job`) | `uuid` | FK → `BatchAnalysisRun.id`, `ON DELETE CASCADE`, required | Owning batch analysis job. |
+| `job_id` (`job`) | `uuid` | FK → `AnalysisJob.id`, `ON DELETE CASCADE`, required | Owning batch analysis job. |
 | `test_id` (`test`) | `uuid` | FK → `TestDefinition.id`, `ON DELETE PROTECT`, required | Selected `TestDefinition` included in the job plan. |
 | `test_name` | `text` | Required | Snapshot of `TestDefinition.name` at queue time. |
 
 ---
 
-#### `BatchAnalysisTask` (`batch_analysis_tasks`)
+#### `AnalysisJobTask` (`analysis_job_tasks`)
 
-- **Purpose:** Represents one planned item inside a `BatchAnalysisRun`—either an executable `(DeviceRun, TestRun, SectionModelConfig)` pair (`pending` → `running` → `succeeded`/`failed`/`interrupted`) or an explicit gap (`missing_test` or `unconfigured`) so missing data is never reported as healthy.
+- **Purpose:** Represents one planned item inside a `AnalysisJob`—either an executable `(DeviceRun, TestRun, SectionModelConfig)` pair (`pending` → `running` → `succeeded`/`failed`/`interrupted`) or an explicit gap (`missing_test` or `unconfigured`) so missing data is never reported as healthy.
 - **Ordering:** `["position"]`
 - **Constraints:**
-  - `UNIQUE (job_id, position)` (`batch_analysis_task_position`)
-  - `CHECK (status IN ('pending', 'running', 'succeeded', 'failed', 'missing_test', 'unconfigured', 'interrupted'))` (`batch_analysis_task_status`)
-- **UI & API:** Returned paginated by `/api/batch-analysis-runs/{id}/items/` (**Sections** tab) and aggregated per `DeviceRun` by `/serials/` (**Report** tab), `/report/` (**Serial Report**), and `/pdf/`.
+  - `UNIQUE (job_id, position)` (`analysis_job_task_position`)
+  - `CHECK (status IN ('pending', 'running', 'succeeded', 'failed', 'missing_test', 'unconfigured', 'interrupted'))` (`analysis_job_task_status`)
+- **UI & API:** Returned paginated by `/api/analysis-jobs/{id}/items/` (**Sections** tab) and aggregated per `DeviceRun` by `/serials/` (**Report** tab), `/report/` (**Serial Report**), and `/pdf/`.
 
 | Column (`ORM Field`) | Type | Constraints / Defaults | Role & Operational Details |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK, `default=uuid4`, non-editable | Unique identifier for the planned task. |
-| `job_id` (`job`) | `uuid` | FK → `BatchAnalysisRun.id`, `ON DELETE CASCADE`, required | Parent batch analysis job. |
+| `job_id` (`job`) | `uuid` | FK → `AnalysisJob.id`, `ON DELETE CASCADE`, required | Parent batch analysis job. |
 | `position` | `int` | `PositiveIntegerField` (`>= 0`), unique per `job` | Deterministic zero-based plan order (serial → test → test run → section → config), independent of parallel thread completion order. |
 | `device_run_id` (`device_run`) | `uuid` | FK → `DeviceRun.id`, `ON DELETE PROTECT`, required | Serial unit in the batch being evaluated. |
 | `test_id` (`test`) | `uuid` | FK → `TestDefinition.id`, `ON DELETE PROTECT`, required | Target test definition. |
@@ -792,7 +811,7 @@ The schema is explicitly designed so editing definitions, sections, thresholds, 
 - **Ordering:** `["-started_at", "-id"]`
 - **Indexes & Constraints:**
   - Index on `(test_run_id, -started_at)` (`analysis_runs_test_started_idx`)
-  - `batch_task_id` is `OneToOneField` (`UNIQUE` when non-null)
+  - `job_task_id` is `OneToOneField` (`UNIQUE` when non-null)
   - `CHECK (threshold >= 0 AND threshold < 'Infinity')` (`analysis_runs_threshold_finite`)
   - `CHECK (critical_threshold IS NULL OR (critical_threshold >= threshold AND critical_threshold < 'Infinity'))` (`analysis_runs_critical_order`)
   - `settings_snapshot` must be a JSON object (`analysis_runs_snapshot_object`)
@@ -807,7 +826,7 @@ The schema is explicitly designed so editing definitions, sections, thresholds, 
 | Column (`ORM Field`) | Type | Constraints / Defaults | Role & Operational Details |
 | --- | --- | --- | --- |
 | `id` | `uuid` | PK, `default=uuid4`, non-editable | Unique identifier for this analysis execution. |
-| `batch_task_id` (`batch_task`) | `uuid` | `OneToOneField` → `BatchAnalysisTask.id`, `ON DELETE PROTECT`, nullable, unique | Links this execution to its originating `BatchAnalysisTask` (also used to reconcile committed results if a coordinator crashes mid-batch). `NULL` for standalone service calls (`run_analysis`). |
+| `job_task_id` (`job_task`) | `uuid` | `OneToOneField` → `AnalysisJobTask.id`, `ON DELETE PROTECT`, nullable, unique | Links this execution to its originating `AnalysisJobTask` (also used to reconcile committed results if a coordinator crashes mid-batch). `NULL` for standalone service calls (`run_analysis`). |
 | `test_run_id` (`test_run`) | `uuid` | FK → `TestRun.id`, `ON DELETE PROTECT`, required | Analyzed `TestRun`; supplies immutable `sample_rate_hz` for window time calculations. |
 | `config_id` (`config`) | `uuid` | FK → `SectionModelConfig.id`, `ON DELETE PROTECT`, required | Section configuration used to start this run. |
 | `model_version_id` (`model_version`) | `uuid` | FK → `ModelVersion.id`, `ON DELETE PROTECT`, required | Executed `ModelVersion`. |
@@ -818,7 +837,7 @@ The schema is explicitly designed so editing definitions, sections, thresholds, 
 | `started_at` | `timestamptz` | `default=timezone.now`, non-editable | Timestamp when execution began. |
 | `finished_at` | `timestamptz` | Nullable, `blank=True`, non-editable | Timestamp when execution finished (`succeeded` or `failed`). |
 | `error_message` | `text` | `blank=True` | Detailed server-only diagnostic text (max 4,000 chars) on failure; empty otherwise. Masked by the public API. |
-| `image` | `varchar(255)` | `FileField(upload_to="analysis-images/%Y/%m/")`, `blank=True` | Relative path in `MEDIA_ROOT` (`analysis-images/YYYY/MM/<analysis_id>.png`) to the saved model-space input vs mean-reconstruction PNG. Served exclusively via `/api/batch-analysis-runs/{id}/image/?analysis={id}` and embedded in serial PDFs. |
+| `image` | `varchar(255)` | `FileField(upload_to="analysis-images/%Y/%m/")`, `blank=True` | Relative path in `MEDIA_ROOT` (`analysis-images/YYYY/MM/<analysis_id>.png`) to the saved model-space input vs mean-reconstruction PNG. Served exclusively via `/api/analysis-jobs/{id}/image/?analysis={id}` and embedded in serial PDFs. |
 | `image_error` | `boolean` | `default=False` | `true` if PNG rendering or file saving failed while numerical `WindowResult`s still committed cleanly. Triggers the warning badge `Image generation failed (N)` in the **Report** tab. |
 
 **Example `AnalysisRun.settings_snapshot` JSON:**
@@ -895,8 +914,8 @@ Every UI route, button, and DRF endpoint checks standard Django model permission
 | **Section Model Configs** (view / add / edit / delete `SectionModelConfig` & `SectionModelInput`) | `devices.view_testdefinition` + `algorithms.view_testsection` + `algorithms.view_sectionmodelconfig` + `algorithms.view_sectionmodelinput` (+ `algorithms.view_modelversion` & `devices.view_signaldefinition` & `add_`/`change_`/`delete_sectionmodelconfig`) |
 | **DAT file preview & import** | `devices.add_testrun`, `devices.view_devicetype`, `devices.view_testdefinition`, `devices.view_signaldefinition` |
 | **Serial batches / Batch details / Serial details** | `devices.view_measurementbatch` (+ `devices.view_testrun` for parameter tables, raw signals, Excel, and PDF) |
-| **Batch Anomaly Dashboard** (view history & summary) | `devices.view_measurementbatch`, `algorithms.view_batchanalysisrun` |
-| **Batch Dashboard → Sections tab** (items) | Above + `algorithms.view_batchanalysistask` |
+| **Batch Anomaly Dashboard** (view history & summary) | `devices.view_measurementbatch`, `algorithms.view_analysisjob` |
+| **Batch Dashboard → Sections tab** (items) | Above + `algorithms.view_analysisjobtask` |
 | **Batch Dashboard → Expanded analysis & windows** | Above + `algorithms.view_analysisrun`, `algorithms.view_windowresult` |
-| **Batch Dashboard → Run analysis** (`POST`) | `devices.view_measurementbatch`, `devices.view_testrun`, `algorithms.view_batchanalysisrun`, `algorithms.add_batchanalysisrun`, `algorithms.view_batchanalysistask`, `algorithms.view_sectionmodelconfig`, `algorithms.view_analysisrun`, `algorithms.add_analysisrun` |
-| **Serial Report / PNG Images / On-demand PDF** | `devices.view_measurementbatch`, `devices.view_testrun`, `devices.view_signaltrace`, `algorithms.view_batchanalysisrun`, `algorithms.view_batchanalysistask`, `algorithms.view_analysisrun`, `algorithms.view_windowresult` |
+| **Batch Dashboard → Run analysis** (`POST`) | `devices.view_measurementbatch`, `devices.view_testrun`, `algorithms.view_analysisjob`, `algorithms.add_analysisjob`, `algorithms.view_analysisjobtask`, `algorithms.view_sectionmodelconfig`, `algorithms.view_analysisrun`, `algorithms.add_analysisrun` |
+| **Serial Report / PNG Images / On-demand PDF** | `devices.view_measurementbatch`, `devices.view_testrun`, `devices.view_signaltrace`, `algorithms.view_analysisjob`, `algorithms.view_analysisjobtask`, `algorithms.view_analysisrun`, `algorithms.view_windowresult` |
