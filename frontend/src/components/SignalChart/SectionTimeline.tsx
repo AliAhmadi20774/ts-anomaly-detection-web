@@ -19,7 +19,7 @@ export default function SectionTimeline({ sections, start, end, left, right }: {
     const element = timeline.current;
     if (!element) return;
     const measure = () => {
-      const width = element.clientWidth;
+      const width = element.getBoundingClientRect().width;
       const font = getComputedStyle(element).font;
       setSize((current) => current.width === width && current.font === font ? current : { width, font });
     };
@@ -68,7 +68,8 @@ export default function SectionTimeline({ sections, start, end, left, right }: {
     {rows.map((row) => <div key={row[0].section.id} className="signal-section-row">
       {row.map(({ section, rangeStart, rangeEnd, labelStart, labelWidth, left: barLeft, right: barRight }) => {
         const time = `${seconds(section.startTime)}–${seconds(section.endTime)} s`;
-        return <Tooltip key={section.id} title={<>{section.name}<br />{time}</>} trigger={['hover', 'focus', 'click']}>
+        return <Tooltip key={section.id} title={<>{section.name}<br />{time}</>} trigger={['hover', 'focus', 'click']}
+          getPopupContainer={(trigger) => trigger.closest<HTMLElement>('.signal-workspace') ?? trigger.ownerDocument.body}>
           <button type="button" className="signal-section-bar" aria-label={`${section.name} · ${time}`}
             style={{ left: barLeft, width: barRight - barLeft }}>
             <span className="signal-section-label" style={{ left: labelStart - barLeft, width: labelWidth }}>{section.name}</span>

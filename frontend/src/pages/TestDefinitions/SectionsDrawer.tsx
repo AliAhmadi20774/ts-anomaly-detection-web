@@ -11,7 +11,7 @@ import { type SignalTraceData, testRuns } from '@/services/testRuns';
 import { ConfigurationForm, errorText, SectionForm } from './SectionForms';
 
 function ReferencePreview({ test, items }: { test: TestDefinition; items: TestSection[] }) {
-  const [reference, setReference] = useState<{ rate: number; serial: string; signals: SignalTraceData[] }>();
+  const [reference, setReference] = useState<{ rate: number; signals: SignalTraceData[] }>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -24,7 +24,7 @@ function ReferencePreview({ test, items }: { test: TestDefinition; items: TestSe
         const summaries = await testRuns.signals(run.id, signal);
         const signals = await Promise.all(summaries.filter((trace) => trace.sample_count > 0)
           .map((trace) => testRuns.signalSamples(run.id, trace.id, signal)));
-        if (!signal.aborted) setReference({ rate: run.sample_rate_hz, serial: run.device_serial_number, signals });
+        if (!signal.aborted) setReference({ rate: run.sample_rate_hz, signals });
       } catch (failure) { if (!signal.aborted) setError(errorText(failure)); }
       finally { if (!signal.aborted) setLoading(false); }
     }
@@ -43,11 +43,11 @@ function ReferencePreview({ test, items }: { test: TestDefinition; items: TestSe
   return <Card title="Reference signal preview">
     {loading ? <Spin /> : error ? <Alert type="error" title={error} /> : reference?.signals.length ?
       <Space vertical size="small" style={{ width: '100%' }}>
-        <Typography.Text type="secondary">Serial {reference.serial} · {reference.rate} Hz</Typography.Text>
         {reference.rate !== test.sample_rate_hz && <Alert type="warning"
           title="This recording uses a different sample rate from the test definition." />}
         <div style={{ height: 400 }}>
-          <SignalChart signals={reference.signals} sampleRate={reference.rate} testName={test.name} sections={bands} showSectionTimeline />
+          <SignalChart signals={reference.signals} sampleRate={reference.rate} testName={test.name} sections={bands}
+            showSectionTimeline allowFullscreen showTestName={false} showDrawingTools={false} showTimeRange={false} />
         </div>
       </Space> : <Empty description="The latest recorded test has no signals to preview." />}
   </Card>;

@@ -18,6 +18,8 @@
 }
 .signal-chart-header { position: absolute; inset: 12px 0 auto; z-index: 3; pointer-events: none; }
 .signal-chart-header .signal-legend { position: relative; inset: auto; margin: 0 56px 0 20px; pointer-events: auto; }
+.signal-chart-header.has-fullscreen-control .signal-legend { margin-right: 144px; }
+.signal-fullscreen-toggle { position: absolute; top: 2px; right: 16px; pointer-events: auto; }
 .signal-section-timeline {
   display: grid;
   gap: 3px;

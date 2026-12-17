@@ -1,4 +1,5 @@
-import { Alert, Empty, message } from 'antd';
+import { FullscreenExitOutlined, FullscreenOutlined } from '@ant-design/icons';
+import { Alert, Button, Empty, message } from 'antd';
 import { LineChart, type LineSeriesOption } from 'echarts/charts';
 import { DataZoomComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { init, use, type EChartsType } from 'echarts/core';
@@ -70,17 +71,23 @@ function nearestSample(chart: EChartsType, signal: SignalTraceData, sampleRate: 
   return sample;
 }
 
-export default function SignalChart({ signals, sampleRate, testName, testSelector, sections, showSectionTimeline = false }: {
+export default function SignalChart({
+  signals, sampleRate, testName, testSelector, sections, showSectionTimeline = false, allowFullscreen = false,
+  showTestName = true, showDrawingTools = true, showTimeRange = true,
+}: {
   signals: SignalTraceData[]; sampleRate: number; testName: string; testSelector?: ReactNode; sections?: SignalSection[];
-  showSectionTimeline?: boolean;
+  showSectionTimeline?: boolean; allowFullscreen?: boolean;
+  showTestName?: boolean; showDrawingTools?: boolean; showTimeRange?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const header = useRef<HTMLDivElement>(null);
   const grid = useRef({ ...defaultGrid }).current;
   const chart = useRef<EChartsType | null>(null);
   const timeWindowRef = useRef<[number, number]>([0, 100]);
+  const [timelineBounds, setTimelineBounds] = useState<{ left: number; right: number }>();
   const horizontalPan = useHorizontalPan(chart, timeWindowRef);
   const workspace = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
   const drawing = useSignalDrawing(chart, grid);
   const [capturing, setCapturing] = useState(false);
   const redraw = useRef<(resetValueZoom?: boolean) => void>(() => {});
@@ -116,6 +123,24 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
   const cancelDrag = useCallback(() => {
     drag.current = undefined; setSelection(undefined); setPanning(false); drawing.cancel();
   }, [drawing.cancel]);
+
+  useEffect(() => {
+    if (!allowFullscreen) return;
+    const isFullscreen = () => workspace.current !== null && document.fullscreenElement === workspace.current;
+    const onFullscreenChange = () => setFullscreen(isFullscreen());
+    const onFullscreenEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !isFullscreen()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void document.exitFullscreen().catch(() => message.error('Could not exit fullscreen.'));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    window.addEventListener('keydown', onFullscreenEscape, true);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      window.removeEventListener('keydown', onFullscreenEscape, true);
+    };
+  }, [allowFullscreen]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -199,6 +224,13 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
         yAxis: { min: low - padding, max: high + padding }, series,
         ...(resetValueZoom ? { dataZoom: [{ id: 'value-inside', start: 0, end: 100 }] } : {}),
       }, { replaceMerge: ['series'] });
+      if (showSectionTimeline) {
+        const left = instance.convertToPixel({ xAxisIndex: 0 }, start / 100 * timeMax) as number;
+        const right = instance.getWidth() - (instance.convertToPixel({ xAxisIndex: 0 }, end / 100 * timeMax) as number);
+        if (Number.isFinite(left) && Number.isFinite(right)) {
+          setTimelineBounds((previous) => previous?.left === left && previous.right === right ? previous : { left, right });
+        }
+      }
       seriesIds = (instance.getOption().series as { id?: string }[]).map((series) => series?.id);
       setViewRevision((revision) => revision + 1);
     };
@@ -211,7 +243,7 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
       grid,
       xAxis: { type: 'value', name: 'Time (s)', nameLocation: 'middle', nameGap: 30, min: 0, max: timeMax,
         axisLabel: { formatter: number, hideOverlap: true }, splitLine: { lineStyle: { color: '#eef1f5' } } },
-      yAxis: { type: 'value', name: 'Signal value', nameLocation: 'middle', nameGap: 64, scale: true, axisLabel: { formatter: number },
+      yAxis: { type: 'value', scale: true, axisLabel: { formatter: number, showMinLabel: false, showMaxLabel: false },
         splitLine: { lineStyle: { color: '#e8edf3' } } },
       dataZoom: [
         { id: 'time-inside', type: 'inside', xAxisIndex: 0, filterMode: 'none', minValueSpan: 1 / sampleRate,
@@ -422,6 +454,15 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
     finally { setCapturing(false); }
   };
 
+  const toggleFullscreen = async () => {
+    const element = workspace.current;
+    if (!element) return;
+    try {
+      if (document.fullscreenElement === element) await document.exitFullscreen();
+      else await element.requestFullscreen();
+    } catch { message.error('Could not change fullscreen mode.'); }
+  };
+
   if (!signals.length || !validRate) return <div className="signal-workspace">
     <div className="signal-legend">{testSelector}</div>
     <div className="signal-workspace-message">{!signals.length ? <Empty description="No signals stored for this test" />
@@ -433,9 +474,9 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
   const allVisible = available.length > 0 && available.every((signal) => selected.includes(signal.id));
 
   return <div ref={workspace} className="signal-workspace">
-    <div ref={header} className="signal-chart-header">
+    <div ref={header} className={`signal-chart-header${allowFullscreen ? ' has-fullscreen-control' : ''}`}>
       <div className="signal-legend" role="group" aria-label="Signals">
-        {testSelector ?? <span className="signal-test-name">{testName}</span>}
+        {testSelector ?? (showTestName && <span className="signal-test-name">{testName}</span>)}
         {traces.map((signal) => {
           const visible = selected.includes(signal.id);
           return <button type="button" key={signal.id} className={`signal-toggle${visible ? ' is-visible' : ''}`}
@@ -449,10 +490,16 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
           onClick={() => setSelected(allVisible ? [] : available.map((signal) => signal.id))}>
           {allVisible ? 'Hide all' : 'Show all'}
         </button>
-        <SignalDrawingTools drawing={drawing} onScreenshot={screenshot} busy={capturing} disabled={!sampleCount} />
+        {showDrawingTools && <SignalDrawingTools drawing={drawing} onScreenshot={screenshot} busy={capturing} disabled={!sampleCount} />}
       </div>
+      {allowFullscreen && <Button size="small" className="signal-fullscreen-toggle"
+        icon={fullscreen ? <FullscreenExitOutlined aria-hidden="true" /> : <FullscreenOutlined aria-hidden="true" />}
+        onClick={toggleFullscreen} disabled={!sampleCount}>
+        {fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+      </Button>}
       {showSectionTimeline && !!sections?.length && <SectionTimeline sections={sections}
-        start={timeWindow[0] / 100 * timeMax} end={timeWindow[1] / 100 * timeMax} left={grid.left} right={grid.right} />}
+        start={timeWindow[0] / 100 * timeMax} end={timeWindow[1] / 100 * timeMax}
+        left={timelineBounds?.left ?? grid.left} right={timelineBounds?.right ?? grid.right} />}
     </div>
       <div className={`signal-chart-viewport${panning ? ' is-panning' : ''}${drawing.mode === 'eraser' ? ' is-erasing' : ''}${horizontalPan.anchor ? ' is-horizontal-scrolling' : ''}`}
         onPointerDownCapture={beginSelection} onPointerMoveCapture={moveSelection} onPointerUpCapture={endSelection}
@@ -482,8 +529,8 @@ export default function SignalChart({ signals, sampleRate, testName, testSelecto
         <span>Time: {number(hovered.sample / sampleRate)} s</span>
         <span>Value: {number(hoveredSignal.samples[hovered.sample])}</span>
       </div>}
-      <div className="signal-time-range">
+      {showTimeRange && <div className="signal-time-range">
         <span aria-label="Visible time range">Time: {number(timeWindow[0] / 100 * timeMax)}–{number(timeWindow[1] / 100 * timeMax)} s</span>
-      </div>
+      </div>}
   </div>;
 }
