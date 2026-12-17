@@ -77,13 +77,36 @@ test-results/
 celerybeat-schedule*
 celerybeat.pid
 
-# Local datasets, model artifacts, and generated analysis outputs
-/data/raw/
-/data/processed/
-/checkpoints/
-/artifacts/
+# Private datasets, weights, backups, and release files
+/data/
+/private/
+/backups/
+/releases/
+**/checkpoints/
+**/artifacts/
 /backend/media/
 /outputs/
+/legacy/data/sample_dat_files/
+/legacy/data/scenario_dataset*/
+/legacy/data/sd2/
+*.[dD][aA][tT]
+*.[dD][aA][tT].[gG][zZ]
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.npy
+*.npz
+*.parquet
+*.dump
+*.backup
+*.sql
+*.sql.gz
+*.zip
+*.tar
+*.tar.gz
+/pump-start-prime-legacy.json
 
 # Editor and operating-system files
 .idea/

@@ -38,6 +38,10 @@ async function mockBatchApi(page: Page, options: {
       samples: Array.from({ length: 1001 }, (_, index) => 1 + Math.sin(index / 20) * 0.5) });
     if (path.endsWith('/test-runs/run/signals/voltage/')) return respond({ id: 'voltage', name: 'voltage_v',
       samples: Array.from({ length: 1001 }, (_, index) => 12 + Math.cos(index / 30) * 0.25) });
+    if (path.endsWith('/test-runs/run/signals/unrelated/')) return respond({ id: 'unrelated', name: 'humidity_pct', samples: Array(1001).fill(6) });
+    if (path.endsWith('/test-runs/other-run/')) return respond({ id: 'other-run', sample_rate_hz: 500, flat_result_data: null });
+    if (path.endsWith('/test-runs/other-run/signals/')) return respond([{ id: 'other-signal', name: 'pressure_bar', sample_count: 2 }]);
+    if (path.endsWith('/test-runs/other-run/signals/other-signal/')) return respond({ id: 'other-signal', name: 'pressure_bar', samples: [2, 3] });
     if (path.endsWith('/measurement-batches/batch/')) return respond({ id: 'batch', created_at: '2026-11-22T07:00:00Z', recorded_by_code: 'tester',
       devices: ['SN-001', 'SN-002'].map((serial_number, index) => ({ id: `serial-${index}`, device_type: 'device', device_type_name: 'Device', serial_number, tests: [{ id: 'run', test: 'test-one', test_name: 'Current test', sample_rate_hz: 1000, executed_at: '2026-11-20T07:00:00Z' }] })) });
     if (path.endsWith('/analysis-jobs/options/')) return respond({ tests });
@@ -474,7 +478,8 @@ test('shows saved report fields with the shared chart and existing mouse control
   await expect(report.getByText(/Serial Number: SN-001/)).toBeVisible({ timeout: 30_000 });
   const chart = report.getByRole('img', { name: 'Signal chart', exact: true });
   await expect(chart.locator('canvas')).toBeVisible();
-  await expect(report.getByRole('button', { name: 'humidity_pct', exact: true })).toHaveCount(0);
+  const humidity = report.getByRole('button', { name: 'humidity_pct', exact: true });
+  await expect(humidity).toHaveAttribute('aria-pressed', 'false');
   await expect(report.getByRole('button', { name: 'Change test', exact: true })).toBeVisible();
   await expect(report.getByRole('button', { name: 'Change test', exact: true }).getByText('Current test', { exact: true }))
     .toHaveCSS('color', 'rgb(207, 19, 34)');
@@ -490,6 +495,9 @@ test('shows saved report fields with the shared chart and existing mouse control
   expect(bands.critical[0] - bands.critical[1]).toBeGreaterThan(15);
   await expect(report.getByRole('button', { name: 'current_a', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const voltage = report.getByRole('button', { name: 'voltage_v', exact: true });
+  await expect(voltage).toHaveAttribute('aria-pressed', 'true');
+  await humidity.click();
+  await expect(humidity).toHaveAttribute('aria-pressed', 'true');
   await voltage.click();
   await expect(voltage).toHaveAttribute('aria-pressed', 'false');
   await voltage.click();
@@ -497,9 +505,30 @@ test('shows saved report fields with the shared chart and existing mouse control
   await expect(report.getByText('No signals visible', { exact: true })).toBeVisible();
   await report.getByRole('button', { name: 'Show all', exact: true }).click();
   await expect(voltage).toHaveAttribute('aria-pressed', 'true');
+  await expect(humidity).toHaveAttribute('aria-pressed', 'true');
+  await humidity.click();
   const visibleTime = report.getByLabel('Visible time range');
   const fullRange = await visibleTime.innerText();
   const box = (await chart.boundingBox())!;
+  const clickNearCurrent = async (time: number) => {
+    const value = 1 + Math.sin(time * 1000 / 20) * 0.5;
+    const padding = (12.25 - 0.5) * 0.06;
+    const chartX = box.x + 84 + (box.width - 108) * time;
+    const chartY = box.y + 60 + (box.height - 116) * (12.25 + padding - value) / (12.25 - 0.5 + 2 * padding);
+    await page.mouse.move(chartX, chartY + 6);
+    await expect(report.getByRole('tooltip', { name: 'Signal coordinates' })).toHaveCount(0);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(chartX, chartY + 6);
+    await page.keyboard.up('Shift');
+  };
+  const measurement = report.getByRole('region', { name: 'Signal measurement' });
+  await clickNearCurrent(0.25);
+  await expect(measurement).toContainText('current_a');
+  await expect(report.getByRole('slider', { name: 'Measurement point A', exact: true })).toBeVisible();
+  await clickNearCurrent(0.35);
+  await expect(report.getByRole('slider', { name: 'Measurement point B', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(measurement).toHaveCount(0);
   await page.mouse.move(box.x + box.width * 0.3, box.y + 180);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.6, box.y + 200, { steps: 5 });
@@ -534,14 +563,19 @@ test('shows saved report fields with the shared chart and existing mouse control
     .not.toHaveCSS('color', 'rgb(207, 19, 34)');
   await report.getByRole('menuitem', { name: 'Other test', exact: true }).click();
   await expect(report.getByRole('status')).toContainText('No model is configured');
+  const pressure = report.getByRole('button', { name: 'pressure_bar', exact: true });
+  await expect(pressure).toHaveAttribute('aria-pressed', 'false');
+  await pressure.click();
+  await expect(pressure).toHaveAttribute('aria-pressed', 'true');
   await expect(report.getByRole('button', { name: 'Change test', exact: true }).getByText('Other test', { exact: true }))
     .not.toHaveCSS('color', 'rgb(207, 19, 34)');
   await report.getByRole('button', { name: 'Change test', exact: true }).click();
   await report.getByRole('menuitem', { name: 'Current test', exact: true }).click();
   await expect(chart.locator('canvas')).toBeVisible();
+  await expect(humidity).toHaveAttribute('aria-pressed', 'false');
   expect(api.requests.filter((url) => url.endsWith('/test-runs/run/signals/signal/'))).toHaveLength(1);
   expect(api.requests.filter((url) => url.endsWith('/test-runs/run/signals/voltage/'))).toHaveLength(1);
-  expect(api.requests.some((url) => url.endsWith('/test-runs/run/signals/unrelated/'))).toBe(false);
+  expect(api.requests.filter((url) => url.endsWith('/test-runs/run/signals/unrelated/'))).toHaveLength(1);
   await report.getByRole('button', { name: 'Back to dashboard', exact: true }).click();
   await workspace.getByRole('row').filter({ hasText: 'SN-002' }).getByRole('link', { name: 'Open all charts', exact: true }).click();
   await expect(report.getByText(/Serial Number: SN-002/)).toBeVisible();

@@ -21,12 +21,12 @@ class DatPreviewService:
             return f"Device type name '{series}' is registered more than once; the DAT cannot identify which one it belongs to."
         return None
 
-    def preview(self, files: list, file_format: str, selected_device_type) -> dict:
+    def preview(self, files: list, selected_device_type) -> dict:
         results = []
         for index, uploaded_file in enumerate(files):
             result = {"index": index, "name": uploaded_file.name, "size": uploaded_file.size}
             try:
-                _, data = self.reader.read(uploaded_file, file_format)
+                _, data = self.reader.read(uploaded_file)
                 mismatch = self.device_type_error(data, selected_device_type)
                 if mismatch:
                     results.append({**result, **data, "status": "error", "error": mismatch})

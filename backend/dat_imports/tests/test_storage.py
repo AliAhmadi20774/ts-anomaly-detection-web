@@ -5,7 +5,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
-from dat_imports.proto import current_pb2
+from dat_imports.proto import dat_pb2
 from dat_imports.reader import DatReader
 from devices.models import DeviceType, TestDefinition, TestRun
 
@@ -19,7 +19,7 @@ class DatTableStorageTests(APITestCase):
 
     def test_full_dat_table_is_stored_beyond_the_five_preview_rows(self) -> None:
         self.client.force_authenticate(self.user)
-        root = current_pb2.Array_ProtoDevice()
+        root = dat_pb2.Array_ProtoDevice()
         device = root.items.add(deviceSeries="Motor", serialNumber="SN-TABLE")
         test = device.testResult.add(testName="Vibration")
         test.signals.add(name="signal1").data.append(1.0)

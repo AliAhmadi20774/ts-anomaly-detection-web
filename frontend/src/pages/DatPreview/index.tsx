@@ -202,7 +202,6 @@ export default function DatPreviewPage() {
     { title: 'Size', dataIndex: 'size', width: 100, render: fileSize },
     { title: 'Status', width: 150, render: (_, record) => {
       if (record.status === 'error') return <Tag color="error">Unreadable</Tag>;
-      if (record.format === 'legacy') return <Tag color="default">Preview only</Tag>;
       return record.status === 'ready' ? <Tag color="success">Ready</Tag> : <Tag color="warning">Needs attention</Tag>;
     } },
     { title: 'Details', render: (_, record) => record.error || record.warnings?.[0] || `${record.devices?.length || 0} device entries` },

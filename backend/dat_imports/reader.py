@@ -4,7 +4,7 @@ import zlib
 
 from google.protobuf.message import DecodeError
 
-from dat_imports.proto import current_pb2, legacy_pb2
+from dat_imports.proto import dat_pb2
 
 
 class DatReadError(ValueError):
@@ -14,9 +14,7 @@ class DatReadError(ValueError):
 class DatReader:
     max_file_bytes = 32 * 1024 * 1024
     max_decoded_bytes = 64 * 1024 * 1024
-    schemas = {"current": current_pb2.Array_ProtoDevice, "legacy": legacy_pb2.Array_ProtoDevice}
-
-    def read(self, uploaded_file, file_format: str = "auto", *, include_full_table: bool = False, include_samples: bool = False) -> tuple[bytes, dict]:
+    def read(self, uploaded_file, *, include_full_table: bool = False, include_samples: bool = False) -> tuple[bytes, dict]:
         if not uploaded_file.name.lower().endswith(".dat"):
             raise DatReadError("Select a .dat file.")
         if uploaded_file.size > self.max_file_bytes:
@@ -33,28 +31,14 @@ class DatReader:
         if not payload:
             raise DatReadError("The file contains no data.")
 
-        if file_format != "auto":
-            return payload, self.parse(payload, file_format, include_full_table=include_full_table, include_samples=include_samples)
+        return payload, self.parse(payload, include_full_table=include_full_table, include_samples=include_samples)
 
-        candidates = []
-        for version in self.schemas:
-            try:
-                candidates.append(self.parse(payload, version, include_full_table=include_full_table, include_samples=include_samples))
-            except DatReadError:
-                continue
-
-        if len(candidates) == 1:
-            return payload, candidates[0]
-        if len(candidates) > 1:
-            raise DatReadError("The format is ambiguous. Select Current or Legacy explicitly.")
-        raise DatReadError("The file does not match either supported DAT format.")
-
-    def parse(self, payload: bytes, version: str, *, include_full_table: bool = False, include_samples: bool = False) -> dict:
-        root = self.schemas[version]()
+    def parse(self, payload: bytes, *, include_full_table: bool = False, include_samples: bool = False) -> dict:
+        root = dat_pb2.Array_ProtoDevice()
         try:
             root.ParseFromString(payload)
         except DecodeError as error:
-            raise DatReadError("The file does not match the selected DAT format.") from error
+            raise DatReadError("The file does not match the supported DAT format.") from error
 
         if not root.items:
             raise DatReadError("The file contains no devices.")
@@ -67,9 +51,9 @@ class DatReader:
             tests = []
             for test in device.testResult:
                 name = self.read_name(test.testName, "Test name")
-                operator = self.read_name(test.operatorName, "Operator name", required=False) if version == "current" else None
-                date = self.read_name(test.date, "Test date", required=False) if version == "current" else None
-                table = self.preview_table(test.flatResultDataTable) if version == "current" and test.HasField("flatResultDataTable") else None
+                operator = self.read_name(test.operatorName, "Operator name", required=False)
+                date = self.read_name(test.date, "Test date", required=False)
+                table = self.preview_table(test.flatResultDataTable) if test.HasField("flatResultDataTable") else None
                 signals = [self.preview_signal(signal, include_samples=include_samples) for signal in test.signals]
                 has_test_content = has_test_content or bool(signals or operator or date or table)
                 tests.append({"name": name, "operator_name": operator, "date_raw": date, "signals": signals, "flat_result_table": table})
@@ -78,8 +62,8 @@ class DatReader:
             devices.append({"device_series": series, "serial_number": serial, "tests": tests})
 
         if not has_test_content:
-            raise DatReadError("The file contains no signals or test metadata for the selected format.")
-        return {"format": version, "devices": devices}
+            raise DatReadError("The file contains no signals or test metadata.")
+        return {"format": "current", "devices": devices}
 
     def read_name(self, value: str, label: str, required: bool = True) -> str | None:
         if not value.strip():

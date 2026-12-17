@@ -33,7 +33,9 @@ type Selection = { x: number; y: number; endX: number; endY: number };
 type Drag = Selection & (({ kind: 'select' } | { kind: 'pan'; pointerId: number }) & { time: [number, number]; value: [number, number] }
   | { kind: 'measurement'; endpoint: Endpoint } | { kind: 'drawing' });
 type SamplePoint = { signalId: string; sample: number };
+type LinePoint = [time: number, value: number];
 const defaultGrid = { left: 84, right: 24, top: 60, bottom: 56 };
+const measurementSnapRadius = 8;
 const zoomWindow = (zooms: Zoom[], id: string): [number, number] => {
   const zoom = zooms.find((item) => item.id === id);
   return [zoom?.start ?? 0, zoom?.end ?? 100];
@@ -68,21 +70,56 @@ function nearestSample(chart: EChartsType, signal: SignalTraceData, sampleRate: 
       + ((signal.samples[index] - value) / valuePerPixel) ** 2;
     if (candidate < distance) { distance = candidate; sample = index; }
   }
-  return sample;
+  return Number.isFinite(distance) ? sample : undefined;
+}
+
+function nearestLineTime(chart: EChartsType, points: LinePoint[], x: number, y: number) {
+  if (!points.length) return undefined;
+  const [leftTime] = chart.convertFromPixel({ gridIndex: 0 }, [x - measurementSnapRadius, y]) as LinePoint;
+  const [rightTime] = chart.convertFromPixel({ gridIndex: 0 }, [x + measurementSnapRadius, y]) as LinePoint;
+  let low = 0;
+  let high = points.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (points[middle][0] < leftTime) low = middle + 1;
+    else high = middle;
+  }
+
+  const project = (point: LinePoint) => chart.convertToPixel({ gridIndex: 0 }, point) as [number, number];
+  let best: { time: number; distance: number } | undefined;
+  const first = Math.max(0, low - 1);
+  let [fromX, fromY] = project(points[first]);
+  for (let index = first; index < points.length && points[index][0] <= rightTime; index += 1) {
+    const next = points[index + 1] ?? points[index];
+    const [toX, toY] = next === points[index] ? [fromX, fromY] : project(next);
+    const dx = toX - fromX;
+    const dy = toY - fromY;
+    const lengthSquared = dx ** 2 + dy ** 2;
+    const fraction = lengthSquared ? Math.max(0, Math.min(1, ((x - fromX) * dx + (y - fromY) * dy) / lengthSquared)) : 0;
+    const distance = (x - (fromX + fraction * dx)) ** 2 + (y - (fromY + fraction * dy)) ** 2;
+    const fromTime = points[index][0];
+    if (distance <= measurementSnapRadius ** 2 && (!best || distance < best.distance)) {
+      best = { time: fromTime + fraction * (next[0] - fromTime), distance };
+    }
+    [fromX, fromY] = [toX, toY];
+  }
+  return best;
 }
 
 export default function SignalChart({
   signals, sampleRate, testName, testSelector, sections, showSectionTimeline = false, allowFullscreen = false,
-  showTestName = true, showDrawingTools = true, showTimeRange = true,
+  showTestName = true, showDrawingTools = true, showTimeRange = true, initialVisibleSignalIds,
 }: {
   signals: SignalTraceData[]; sampleRate: number; testName: string; testSelector?: ReactNode; sections?: SignalSection[];
   showSectionTimeline?: boolean; allowFullscreen?: boolean;
   showTestName?: boolean; showDrawingTools?: boolean; showTimeRange?: boolean;
+  initialVisibleSignalIds?: ReadonlySet<string>;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const header = useRef<HTMLDivElement>(null);
   const grid = useRef({ ...defaultGrid }).current;
   const chart = useRef<EChartsType | null>(null);
+  const renderedLines = useRef(new Map<string, LinePoint[]>());
   const timeWindowRef = useRef<[number, number]>([0, 100]);
   const [timelineBounds, setTimelineBounds] = useState<{ left: number; right: number }>();
   const horizontalPan = useHorizontalPan(chart, timeWindowRef);
@@ -91,12 +128,13 @@ export default function SignalChart({
   const drawing = useSignalDrawing(chart, grid);
   const [capturing, setCapturing] = useState(false);
   const redraw = useRef<(resetValueZoom?: boolean) => void>(() => {});
-  const [selected, setSelected] = useState(() => signals.filter((signal) => signal.samples.length).map((signal) => signal.id));
+  const [selected, setSelected] = useState(() => signals
+    .filter((signal) => signal.samples.length && (!initialVisibleSignalIds || initialVisibleSignalIds.has(signal.id)))
+    .map((signal) => signal.id));
   const selectedRef = useRef(selected);
   const [panning, setPanning] = useState(false);
   const [selection, setSelection] = useState<Selection>();
   const [hovered, setHovered] = useState<SamplePoint>();
-  const hoveredRef = useRef<SamplePoint | undefined>(undefined);
   const [measurement, setMeasurement] = useState<Measurement>();
   const measurementRef = useRef<Measurement | undefined>(undefined);
   const [viewRevision, setViewRevision] = useState(0);
@@ -113,7 +151,6 @@ export default function SignalChart({
   const duration = validRate ? Math.max(0, sampleCount - 1) / sampleRate : 0;
   const timeMax = validRate ? Math.max(duration, 1 / sampleRate) : 1;
   const updateHover = useCallback((next?: SamplePoint) => {
-    hoveredRef.current = next;
     setHovered((current) => current?.signalId === next?.signalId && current?.sample === next?.sample ? current : next);
   }, []);
   const updateMeasurement = useCallback((next?: Measurement) => {
@@ -178,14 +215,16 @@ export default function SignalChart({
       const lastSample = Math.ceil(end / 100 * timeMax * sampleRate) + 1;
       let low = Infinity;
       let high = -Infinity;
+      const lines = new Map<string, LinePoint[]>();
       const series: LineSeriesOption[] = visible.map((signal) => {
         low = Math.min(low, signal.min);
         high = Math.max(high, signal.max);
         const last = Math.min(lastSample, signal.samples.length - 1);
-        const data = firstSample <= last
+        const data: LinePoint[] = firstSample <= last
           ? signalPoints(signal.samples, firstSample, last, Math.max(300, instance.getWidth()))
             .map((point) => [point.sample / sampleRate, point.value])
           : [];
+        lines.set(signal.id, data);
         return { id: signal.id, name: signal.name, type: 'line', data, showSymbol: data.length === 1,
           triggerEvent: 'line',
           symbolSize: 6, smooth: false, animation: false, lineStyle: { width: 1.6, color: signal.color },
@@ -224,6 +263,7 @@ export default function SignalChart({
         yAxis: { min: low - padding, max: high + padding }, series,
         ...(resetValueZoom ? { dataZoom: [{ id: 'value-inside', start: 0, end: 100 }] } : {}),
       }, { replaceMerge: ['series'] });
+      renderedLines.current = lines;
       if (showSectionTimeline) {
         const left = instance.convertToPixel({ xAxisIndex: 0 }, start / 100 * timeMax) as number;
         const right = instance.getWidth() - (instance.convertToPixel({ xAxisIndex: 0 }, end / 100 * timeMax) as number);
@@ -370,7 +410,17 @@ export default function SignalChart({
     const endpoint = (event.target as Element).closest('[data-measurement-point]')?.getAttribute('data-measurement-point') as Endpoint | null;
     const current = measurementRef.current;
     if (event.button === 0 && event.shiftKey) {
-      const candidate = endpoint && current ? { signalId: current.signalId, sample: current[endpoint]! } : hoveredRef.current;
+      const measuredSignalId = current?.b === undefined ? current?.signalId : undefined;
+      let candidate: SamplePoint | undefined;
+      let distance = Infinity;
+      for (const [signalId, points] of renderedLines.current) {
+        if (measuredSignalId && signalId !== measuredSignalId) continue;
+        const hit = nearestLineTime(chart.current, points, x, y);
+        if (!hit || hit.distance > distance) continue;
+        candidate = { signalId, sample: Math.round(hit.time * sampleRate) };
+        distance = hit.distance;
+      }
+      if (!candidate && endpoint && current) candidate = { signalId: current.signalId, sample: current[endpoint]! };
       if (candidate) {
         if (!current || current.b !== undefined) updateMeasurement({ signalId: candidate.signalId, a: candidate.sample });
         else if (current.signalId === candidate.signalId) updateMeasurement({ ...current, b: candidate.sample });

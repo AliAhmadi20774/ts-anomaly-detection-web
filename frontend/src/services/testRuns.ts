@@ -11,6 +11,7 @@ export interface TestRunDetail {
   id: string;
   flat_result_data: FlatResultData | null;
   source_operator_name: string;
+  sample_rate_hz: number | null;
 }
 
 export interface SignalTraceSummary {

@@ -5,7 +5,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
-from dat_imports.proto import current_pb2
+from dat_imports.proto import dat_pb2
 from devices.models import DeviceRun, DeviceType, MeasurementBatch, SignalDefinition, SignalTrace, TestDefinition, TestRun
 
 
@@ -27,7 +27,7 @@ class DatImportApiTests(APITestCase):
         return self.client.post(self.url, {"device_type": str(self.device.pk), **data}, **kwargs)
 
     def make_upload(self, *, second_date="2026-11-20T10:30:00+03:30", serial="SN-001", extra_serial=None, extra_device_series="Motor"):
-        root = current_pb2.Array_ProtoDevice()
+        root = dat_pb2.Array_ProtoDevice()
         device = root.items.add(deviceSeries="Motor", serialNumber=serial)
         for name, date in (("test1", "2026-11-20T10:30:00+03:30"), ("test2", second_date)):
             test = device.testResult.add(testName=name, operatorName="operator-1", date=date)

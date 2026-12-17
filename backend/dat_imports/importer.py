@@ -20,7 +20,7 @@ class DatImportService:
             result = {"name": uploaded_file.name}
             try:
                 _, data = self.preview_service.reader.read(
-                    uploaded_file, "current", include_full_table=True, include_samples=True,
+                    uploaded_file, include_full_table=True, include_samples=True,
                 )
                 mismatch = self.preview_service.device_type_error(data, selected_device_type)
                 if mismatch:

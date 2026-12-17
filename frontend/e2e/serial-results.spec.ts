@@ -395,6 +395,16 @@ test('measures two samples on one signal and keeps movable points aligned with t
   await page.mouse.click(xAt(0.5), yAt(80));
   await page.keyboard.up('Shift');
   await expect(measure).toHaveCount(0);
+
+  await page.keyboard.down('Shift');
+  await page.mouse.click(xAt(0.24), yAt(6));
+  await page.mouse.click(xAt(0.66), yAt(43.8));
+  await page.keyboard.up('Shift');
+  await expect(pointA).toHaveAttribute('aria-valuenow', '2', { timeout: 3000 });
+  await expect(pointB).toHaveAttribute('aria-valuenow', '7');
+  await page.keyboard.press('Escape');
+  await expect(measure).toHaveCount(0);
+
   await shiftClick(0.2, 4);
   await expect(measure.getByLabel('Point A', { exact: true })).toHaveText('A: 0.2 s · 4');
   await expect(pointB).toHaveCount(0);

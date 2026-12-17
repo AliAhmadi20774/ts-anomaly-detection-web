@@ -9,7 +9,7 @@ import gzip
 import math
 from pathlib import Path
 
-from dat_imports.proto import current_pb2
+from dat_imports.proto import dat_pb2
 
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parent / "files" / "multi_signal_current.dat"
@@ -116,7 +116,7 @@ def make_payload(
         raise ValueError("Provide one or two unique, nonempty test names.")
 
     waveforms = make_signals(sample_count, delay_samples, sine_period, step_level, sine_amplitude)
-    root = current_pb2.Array_ProtoDevice()
+    root = dat_pb2.Array_ProtoDevice()
     device = root.items.add(deviceSeries=device_series, serialNumber=serial_number)
     for index, name in enumerate(test_names):
         signals = make_sensor_signals(index, waveforms)

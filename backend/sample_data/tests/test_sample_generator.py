@@ -3,7 +3,7 @@ import io
 import math
 from unittest import TestCase
 
-from dat_imports.proto import current_pb2
+from dat_imports.proto import dat_pb2
 from dat_imports.reader import DatReader
 from sample_data.generate_sample_dat import RESULT_COLUMNS, make_payload, make_sensor_signals, make_signals
 
@@ -24,7 +24,7 @@ class SampleGeneratorTests(TestCase):
             "device1", "SN-001", ["test1", "test2"], "operator", "2026-11-20",
             count, delay, 16,
         )
-        root = current_pb2.Array_ProtoDevice.FromString(payload)
+        root = dat_pb2.Array_ProtoDevice.FromString(payload)
 
         self.assertEqual(waveforms["step"], [0.0] * 16 + [1.0] * 48)
         for name in ("sine", "step"):

@@ -5,7 +5,7 @@ from devices.models import DeviceType
 
 class DatPreviewSerializer(serializers.Serializer):
     files = serializers.ListField(child=serializers.FileField(allow_empty_file=True), min_length=1, max_length=100)
-    file_format = serializers.ChoiceField(choices=("auto", "current", "legacy"), default="auto")
+    file_format = serializers.ChoiceField(choices=("auto", "current"), default="auto")
     device_type = serializers.PrimaryKeyRelatedField(queryset=DeviceType.objects.all())
 
     def validate_files(self, files: list) -> list:

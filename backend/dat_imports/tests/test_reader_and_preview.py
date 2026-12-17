@@ -7,17 +7,24 @@ from django.test import SimpleTestCase
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
-from dat_imports.proto import current_pb2, legacy_pb2
+from dat_imports.proto import dat_pb2
 from dat_imports.reader import DatReadError, DatReader
 from devices.models import DeviceType, SignalDefinition, TestDefinition, TestRun
 
 
-def make_payload(version="current", metadata=True, serial="SN-001") -> bytes:
-    schema = current_pb2 if version == "current" else legacy_pb2
-    root = schema.Array_ProtoDevice()
+OLD_DAT_PAYLOAD = bytes.fromhex(
+    "0a630a054d6f746f721206534e2d3030311a520a09566962726174696f6e12240a"
+    "077369676e616c3111000000000000f03f110000000000000040110000000000"
+    "000840121f0a0b74656d706572617475726511000000000000344011000000"
+    "00003540"
+)
+
+
+def make_payload(metadata=True, serial="SN-001") -> bytes:
+    root = dat_pb2.Array_ProtoDevice()
     device = root.items.add(deviceSeries="Motor", serialNumber=serial)
     test = device.testResult.add(testName="Vibration")
-    if version == "current" and metadata:
+    if metadata:
         test.operatorName = "Operator 007"
         test.date = "1405/08/28 10:30"
         table = test.flatResultDataTable
@@ -47,14 +54,9 @@ class DatReaderTests(SimpleTestCase):
         self.assertEqual(test["flat_result_table"]["sample_rows"], [["RMS", "1.2"], ["Peak", "3.4"]])
         self.assertTrue(test["flat_result_table"]["valid_shape"])
 
-    def test_legacy_signals_are_not_misread_as_operator_names(self) -> None:
-        _, data = self.reader.read(make_upload(make_payload("legacy")))
-        self.assertEqual(data["format"], "legacy")
-        test = data["devices"][0]["tests"][0]
-        self.assertIsNone(test["operator_name"])
-        self.assertIsNone(test["date_raw"])
-        self.assertIsNone(test["flat_result_table"])
-        self.assertEqual(len(test["signals"]), 2)
+    def test_old_dat_format_is_rejected(self) -> None:
+        with self.assertRaises(DatReadError):
+            self.reader.read(make_upload(OLD_DAT_PAYLOAD))
 
     def test_current_format_can_omit_new_metadata(self) -> None:
         _, data = self.reader.read(make_upload(make_payload(metadata=False)))
@@ -62,7 +64,7 @@ class DatReaderTests(SimpleTestCase):
         self.assertIsNone(data["devices"][0]["tests"][0]["operator_name"])
 
     def test_all_devices_and_their_tests_are_read(self) -> None:
-        root = current_pb2.Array_ProtoDevice.FromString(make_payload())
+        root = dat_pb2.Array_ProtoDevice.FromString(make_payload())
         root.items[0].testResult.add(testName="Second test").signals.add(name="pressure").data.append(5)
         root.items.add(deviceSeries="Pump", serialNumber="SN-002").testResult.add(testName="Temperature").signals.add(name="temperature").data.append(22)
         _, data = self.reader.read(make_upload(root.SerializeToString()))
@@ -72,25 +74,24 @@ class DatReaderTests(SimpleTestCase):
         ])
 
     def test_invalid_numeric_values_are_reported_and_json_safe(self) -> None:
-        root = current_pb2.Array_ProtoDevice.FromString(make_payload())
+        root = dat_pb2.Array_ProtoDevice.FromString(make_payload())
         root.items[0].testResult[0].signals[0].data.extend([float("nan"), float("inf")])
         _, data = self.reader.read(make_upload(root.SerializeToString()))
         signal = data["devices"][0]["tests"][0]["signals"][0]
         self.assertEqual(signal["non_finite_count"], 2)
         self.assertEqual(signal["sample"], [1, 2, 3, None, None])
 
-    def test_wrong_format_corrupt_files_and_missing_names_are_rejected(self) -> None:
-        for upload, file_format in (
-            (make_upload(make_payload("legacy")), "current"),
-            (SimpleUploadedFile("bad.dat", b"not-gzip"), "auto"),
-            (make_upload(b"\xff\xff"), "auto"),
-            (make_upload(b""), "auto"),
-            (make_upload(name="bad.txt"), "auto"),
+    def test_corrupt_files_and_missing_names_are_rejected(self) -> None:
+        for upload in (
+            SimpleUploadedFile("bad.dat", b"not-gzip"),
+            make_upload(b"\xff\xff"),
+            make_upload(b""),
+            make_upload(name="bad.txt"),
         ):
-            with self.subTest(name=upload.name, file_format=file_format):
+            with self.subTest(name=upload.name):
                 with self.assertRaises(DatReadError):
-                    self.reader.read(upload, file_format)
-        root = current_pb2.Array_ProtoDevice.FromString(make_payload())
+                    self.reader.read(upload)
+        root = dat_pb2.Array_ProtoDevice.FromString(make_payload())
         root.items[0].serialNumber = ""
         with self.assertRaises(DatReadError):
             self.reader.read(make_upload(root.SerializeToString()))
@@ -123,7 +124,7 @@ class DatPreviewApiTests(APITestCase):
         return self.client.post(self.url, {"device_type": str(self.device.pk), **data}, **kwargs)
 
     def test_batch_reports_each_file_and_does_not_create_records(self) -> None:
-        response = self.post_preview({"files": [make_upload(), make_upload(make_payload("legacy"), "old.dat"), SimpleUploadedFile("bad.dat", b"bad")]}, format="multipart")
+        response = self.post_preview({"files": [make_upload(), make_upload(make_payload(metadata=False), "missing-metadata.dat"), make_upload(OLD_DAT_PAYLOAD, "old.dat")]}, format="multipart")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["summary"], {"files": 3, "readable": 2, "errors": 1, "devices": 1, "tests": 2, "signals": 4})
         self.assertEqual([item["status"] for item in response.data["files"]], ["ready", "warning", "error"])
@@ -145,7 +146,7 @@ class DatPreviewApiTests(APITestCase):
         missing = self.client.post(self.url, {"files": [make_upload()]}, format="multipart")
         self.assertEqual(missing.status_code, 400)
         self.assertIn("device_type", missing.data)
-        root = current_pb2.Array_ProtoDevice.FromString(make_payload())
+        root = dat_pb2.Array_ProtoDevice.FromString(make_payload())
         extra = root.items.add(deviceSeries="Pump", serialNumber="SN-002")
         extra.testResult.extend(root.items[0].testResult)
         response = self.post_preview({"files": [make_upload(root.SerializeToString())]}, format="multipart")
@@ -156,7 +157,7 @@ class DatPreviewApiTests(APITestCase):
         self.assertEqual(response.data["summary"]["readable"], 0)
 
     def test_unknown_definitions_and_malformed_table_are_visible(self) -> None:
-        root = current_pb2.Array_ProtoDevice.FromString(make_payload())
+        root = dat_pb2.Array_ProtoDevice.FromString(make_payload())
         test = root.items[0].testResult[0]
         test.testName = "Unconfigured"
         test.flatResultDataTable.ColumnCount = 3

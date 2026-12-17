@@ -19,7 +19,7 @@ export default function SerialReportPage() {
   const canView = ['devices.view_measurementbatch', 'algorithms.view_analysisjob', 'algorithms.view_analysisjobtask',
     'algorithms.view_analysisrun', 'algorithms.view_windowresult', 'devices.view_testrun', 'devices.view_signaltrace']
     .every((permission) => hasPermission(user, permission));
-  const { getSignals } = useTestData(deviceId, canView);
+  const { getDetail, getSignals } = useTestData(deviceId, canView);
   const [report, setReport] = useState<Report>();
   const [selected, setSelected] = useState<string>();
   const [error, setError] = useState<string>();
@@ -62,8 +62,9 @@ export default function SerialReportPage() {
           : !report ? <Spin aria-label="Loading serial report" /> : <>
             {test && <section aria-label={test.test_name}>
               {unavailable.length > 0 && test.signals.length > 0 && <Alert type="warning" showIcon
-                title="Some sections were not evaluated. The plot includes saved results only." />}
-              <ReportChart key={test.test_run ?? test.test_id} test={test} getSignals={getSignals} testSelector={testSelector} />
+                title="Some sections were not evaluated. Anomaly ranges are shown for evaluated sections." />}
+              <ReportChart key={test.test_run ?? test.test_id} test={test}
+                getDetail={getDetail} getSignals={getSignals} testSelector={testSelector} />
             </section>}
           </>}
     </div>

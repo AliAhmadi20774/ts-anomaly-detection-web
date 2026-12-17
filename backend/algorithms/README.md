@@ -6,7 +6,7 @@
 algorithms/
   api/             HTTP views, serializers, permissions and pagination
   services/        Model loading, weights, cache, signal data and inference
-  batch/           Execution plan, parallel execution, job queue and reports
+  analysis_jobs/   Execution plan, parallel execution, job queue and reports
   preprocessing/   Pipeline, normalization, resampling and windowing
   runtimes/        Algorithm implementations and shared runtime contracts
   models.py        Database models
@@ -17,7 +17,7 @@ algorithms/
   tests/           Tests grouped by subject
 ```
 
-The API calls batch/services code; runtimes implement model-specific behavior.
+The API calls analysis job and service code; runtimes implement model-specific behavior.
 Package initializers stay empty. Database models and migration validator paths
 remain stable; this organization does not change API URLs or stored records.
 

@@ -34,7 +34,7 @@ export interface DatFilePreview {
   name: string;
   size: number;
   status: 'ready' | 'warning' | 'error';
-  format?: 'current' | 'legacy';
+  format?: 'current';
   devices?: DatDevice[];
   warnings?: string[];
   error?: string;

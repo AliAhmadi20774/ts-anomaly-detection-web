@@ -19,7 +19,7 @@ class DatPreviewView(APIView):
         serializer = DatPreviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        preview = DatPreviewService().preview(data["files"], data["file_format"], data["device_type"])
+        preview = DatPreviewService().preview(data["files"], data["device_type"])
         return Response({**preview, "previewed_by_code": request.user.username})
 
 
@@ -32,6 +32,4 @@ class DatImportView(APIView):
         serializer = DatPreviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        if data["file_format"] == "legacy":
-            return Response({"file_format": ["Import currently supports current-format DAT files only."]}, status=400)
         return Response(DatImportService().import_files(data["files"], request.user, data["device_type"]))
