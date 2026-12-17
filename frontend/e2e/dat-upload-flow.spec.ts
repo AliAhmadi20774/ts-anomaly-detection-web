@@ -25,7 +25,7 @@ test('keeps each DAT selection and import batch separate', async ({ page }) => {
     }
     if (path.endsWith('/dat/import/')) {
       sent.push({ action: 'import', names });
-      return respond({ batch: null,
+      return respond({ batch: { id: '22222222-2222-4222-8222-222222222222', created_at: '2026-12-16T12:00:00Z', devices: [] },
         summary: { files: names.length, imported: names.length, skipped: 0, errors: 0, test_runs: names.length },
         files: names.map((name) => ({ name, status: 'imported', test_runs: 1 })),
       });
@@ -41,6 +41,27 @@ test('keeps each DAT selection and import batch separate', async ({ page }) => {
   await expect(input).toBeEnabled();
 
   const file = (name: string) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from('test') });
+  const largeBatch = Array.from({ length: 62 }, (_, index) => file(`PUMP-LOT-${index + 1}.dat`));
+  await input.setInputFiles(largeBatch);
+  await expect(page.getByText('62 files selected', { exact: true })).toBeVisible();
+  const previewButton = page.getByRole('button', { name: 'Preview files' });
+  await expect(previewButton).toBeInViewport();
+  await expect(page.getByRole('button', { name: /^Import \d+ ready/ })).toHaveCount(0);
+  await expect(page.getByText('PUMP-LOT-1.dat', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Manage files' }).click();
+  const selection = page.getByRole('dialog', { name: 'Manage selected files' });
+  await selection.getByRole('textbox', { name: 'Search file names' }).fill('PUMP-LOT-62.dat');
+  await expect(selection.getByText('PUMP-LOT-62.dat', { exact: true })).toBeVisible();
+  await expect(selection.getByText('PUMP-LOT-1.dat', { exact: true })).toHaveCount(0);
+  await selection.getByRole('button', { name: 'Done' }).click();
+  await previewButton.click();
+  const importButton = page.getByRole('button', { name: 'Import 62 ready files' });
+  await expect(importButton).toBeEnabled();
+  await expect(importButton).toBeInViewport();
+  expect(sent.at(-1)).toEqual({ action: 'preview', names: largeBatch.map(({ name }) => name) });
+
+  await page.getByRole('button', { name: 'Change selection' }).click();
+  await expect(page.getByText('62 files selected', { exact: true })).toBeVisible();
   await input.setInputFiles([file('previous.dat')]);
   await expect(page.getByText('1 file selected', { exact: true })).toBeVisible();
   await input.setInputFiles([file('first.dat'), file('second.dat')]);
@@ -51,7 +72,10 @@ test('keeps each DAT selection and import batch separate', async ({ page }) => {
   await expect(page.getByText('Selection summary')).toBeVisible();
   expect(sent.at(-1)).toEqual({ action: 'preview', names: ['first.dat', 'second.dat'] });
 
-  await page.locator('.ant-upload-list-item').filter({ hasText: 'first.dat' }).locator('button').click();
+  await page.getByRole('button', { name: 'Change selection' }).click();
+  await page.getByRole('button', { name: 'Manage files' }).click();
+  await selection.getByRole('button', { name: 'Remove first.dat' }).click();
+  await selection.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByText('1 file selected', { exact: true })).toBeVisible();
   await expect(page.getByText('Selection summary')).toHaveCount(0);
   await page.getByRole('button', { name: 'Preview files' }).click();
@@ -59,11 +83,12 @@ test('keeps each DAT selection and import batch separate', async ({ page }) => {
   expect(sent.at(-1)).toEqual({ action: 'preview', names: ['second.dat'] });
 
   await page.getByRole('button', { name: 'Import 1 ready file' }).click();
-  await expect(page.getByText('Imported 1 files and 1 test runs')).toBeVisible();
-  await expect(page.getByText('0 files selected', { exact: true })).toBeVisible();
+  await expect(page.getByText('1 file and 1 test run saved.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open serial batch' })).toBeVisible();
   expect(sent.at(-1)).toEqual({ action: 'import', names: ['second.dat'] });
 
+  await page.getByRole('button', { name: 'Import another batch' }).click();
   await input.setInputFiles([file('second.dat')]);
   await expect(page.getByText('1 file selected', { exact: true })).toBeVisible();
-  await expect(page.getByText('Imported 1 files and 1 test runs')).toHaveCount(0);
+  await expect(page.getByText('Batch imported', { exact: true })).toHaveCount(0);
 });

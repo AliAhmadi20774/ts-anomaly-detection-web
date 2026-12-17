@@ -1,7 +1,8 @@
-import { CloudUploadOutlined, FileAddOutlined, FileSearchOutlined, ImportOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, ArrowRightOutlined, CheckCircleFilled, CheckOutlined, CloudUploadOutlined, FileSearchOutlined, FileTextOutlined, ImportOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
+import { useAccess, useNavigate } from '@umijs/max';
 import {
-  Alert, Button, Card, Collapse, Descriptions, List, Select, Space, Statistic,
+  Alert, Button, Card, Collapse, Descriptions, Input, List, Modal, Select, Space,
   Table, Tag, theme, Typography, Upload,
 } from 'antd';
 import type { TableColumnsType, UploadFile } from 'antd';
@@ -11,6 +12,14 @@ import { deviceOptions, type SelectOption } from '@/services/definitions';
 import { type DatDevice, type DatFilePreview, type DatImportResult, type DatPreview, type DatTest, importDatFiles, previewDatFiles } from '@/services/datPreview';
 import { formatTehranDateTime } from '@/utils/dateTime';
 import './index.css';
+
+const importSteps = ['Select files', 'Review preview', 'Import batch'];
+
+function fileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+}
 
 function TestDetails({ test }: { test: DatTest }) {
   const table = test.flat_result_table;
@@ -51,7 +60,11 @@ function DeviceDetails({ device }: { device: DatDevice }) {
 
 export default function DatPreviewPage() {
   const { token } = theme.useToken();
+  const access = useAccess();
+  const navigate = useNavigate();
   const [files, setFiles] = useState<UploadFile[]>([]);
+  const [managingFiles, setManagingFiles] = useState(false);
+  const [fileSearch, setFileSearch] = useState('');
   const [deviceType, setDeviceType] = useState<string>();
   const [deviceChoices, setDeviceChoices] = useState<SelectOption[]>([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
@@ -62,6 +75,8 @@ export default function DatPreviewPage() {
   const busy = operation !== null;
   const importing = operation === 'import';
   const requestRef = useRef<AbortController | undefined>(undefined);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
+  const previousStep = useRef(0);
   useEffect(() => () => requestRef.current?.abort(), []);
   useEffect(() => {
     let active = true;
@@ -106,10 +121,13 @@ export default function DatPreviewPage() {
     setError(undefined);
   };
 
+  const selectedBytes = files.reduce((total, file) => total + (file.size ?? 0), 0);
+  const selectionLabel = `${files.length} ${files.length === 1 ? 'file' : 'files'} selected`;
+  const visibleFiles = files.filter((file) => file.name.toLowerCase().includes(fileSearch.trim().toLowerCase()));
   const fileError = files.length > 100 ? 'Select no more than 100 files.'
     : files.some((file) => !file.name.toLowerCase().endsWith('.dat')) ? 'Select DAT files only.'
     : files.some((file) => (file.size ?? 0) > 32 * 1024 * 1024) ? 'Each file must be 32 MiB or smaller.'
-    : files.reduce((total, file) => total + (file.size ?? 0), 0) > 128 * 1024 * 1024 ? 'The selection must be 128 MiB or smaller.'
+    : selectedBytes > 128 * 1024 * 1024 ? 'The selection must be 128 MiB or smaller.'
     : undefined;
 
   const handlePreview = async () => {
@@ -162,110 +180,158 @@ export default function DatPreviewPage() {
     }
   };
 
+  const batch = importResult?.batch;
+  const imported = Boolean(importResult?.summary.imported);
+  const currentStep = imported ? 2 : preview ? 1 : 0;
+  const excludedFiles = preview ? preview.files.length - readyCurrentFiles.length : 0;
+  const importIssues = importResult?.files.filter((file) => file.status !== 'imported') ?? [];
+  const deviceName = deviceChoices.find((option) => option.value === deviceType)?.label;
+  useEffect(() => {
+    if (previousStep.current !== currentStep) stepHeading.current?.focus();
+    previousStep.current = currentStep;
+  }, [currentStep]);
+
+  const editSelection = () => {
+    setPreview(undefined);
+    setImportResult(undefined);
+    setError(undefined);
+  };
+
   const columns: TableColumnsType<DatFilePreview> = [
     { title: 'File', dataIndex: 'name', ellipsis: true },
-    { title: 'Size', dataIndex: 'size', render: (bytes: number) => `${(bytes / 1024).toFixed(1)} KiB` },
-    { title: 'Format', dataIndex: 'format', render: (value?: string) => value === 'legacy' ? 'Old format (preview only)' : value === 'current' ? 'Supported format' : '—' },
-    { title: 'Status', dataIndex: 'status', render: (value: DatFilePreview['status']) => (
-      <Tag color={{ ready: 'success', warning: 'warning', error: 'error' }[value]}>{value}</Tag>
-    ) },
-    { title: 'Details', render: (_, record) => record.error || `${record.devices?.length || 0} device entries` },
+    { title: 'Size', dataIndex: 'size', width: 100, render: fileSize },
+    { title: 'Status', width: 150, render: (_, record) => {
+      if (record.status === 'error') return <Tag color="error">Unreadable</Tag>;
+      if (record.format === 'legacy') return <Tag color="default">Preview only</Tag>;
+      return record.status === 'ready' ? <Tag color="success">Ready</Tag> : <Tag color="warning">Needs attention</Tag>;
+    } },
+    { title: 'Details', render: (_, record) => record.error || record.warnings?.[0] || `${record.devices?.length || 0} device entries` },
   ];
 
   return (
-    <PageContainer title="DAT file preview" subTitle="Select a batch of DAT files and inspect their contents before importing.">
-      <Space orientation="vertical" size="large" style={{ width: '100%' }}>
-        <Card className="dat-import-card" classNames={{ header: 'dat-import-header', body: 'dat-import-body' }} style={{
-          '--dat-import-accent': token.colorPrimaryText,
-          '--dat-import-accent-bg': token.colorPrimaryBg,
-          '--dat-import-border': token.colorBorderSecondary,
-          '--dat-import-muted': token.colorTextSecondary,
-          '--dat-import-surface': token.colorFillAlter,
-          '--dat-import-drop-border': token.colorPrimaryBorder,
-          '--dat-import-drop-hover': token.colorPrimaryHover,
-        } as CSSProperties} title={
-          <h2 className="dat-import-title">
-            <span className="dat-import-icon"><FileAddOutlined aria-hidden="true" /></span>
-            Import DAT Files
-          </h2>
-        }>
-          <div className="dat-import-form">
-            <div>
-              <h3 className="dat-import-step"><span aria-hidden="true">1</span> Device type</h3>
-              <Select aria-label="Device type" placeholder="Select device type" value={deviceType}
-                showSearch filterOption={false} options={deviceChoices} loading={loadingDevices}
-                onSearch={searchDevices} onFocus={() => searchDevices('')} disabled={busy}
-                onChange={(value: string) => { setDeviceType(value); clearSelection(); }}
-                className="dat-import-device" size="large"
-              />
-              <div className="dat-import-note">
-                <Typography.Text strong>Select a device type, then preview and import DAT files</Typography.Text>
-                <p>The DAT format is detected automatically. Older files can be previewed but cannot be imported. Supported files also need complete test metadata.</p>
-              </div>
-            </div>
-            <div>
-              <h3 className="dat-import-step"><span aria-hidden="true">2</span> Add DAT files</h3>
-              <Upload.Dragger multiple accept=".dat" disabled={busy || !deviceType} fileList={files}
-                classNames={{ root: 'dat-import-upload', trigger: 'dat-import-dropzone' }}
-                beforeUpload={(file, selection) => {
-                  if (file === selection[0]) replaceFiles(selection.map((item, index) => ({
-                    uid: String(index), name: item.name, size: item.size,
-                    type: item.type, originFileObj: item,
-                  })));
-                  return Upload.LIST_IGNORE;
-                }}
-                onRemove={(file) => { removeFile(file.uid); return true; }}
-              >
-                <span className="dat-import-icon dat-import-upload-icon"><CloudUploadOutlined aria-hidden="true" /></span>
-                <p className="dat-import-drop-title">{deviceType ? 'Choose DAT files or drop them here' : 'Select a device type first'}</p>
-                <p className="dat-import-drop-hint">Each new choice replaces the previous selection. Select multiple files together for one batch.</p>
-              </Upload.Dragger>
-            </div>
-          </div>
-          {fileError && <Alert className="dat-import-warning" type="warning" title={fileError} />}
-          <div className="dat-import-footer">
-            <div className="dat-import-selection">
-              <span className="dat-import-count" role="status">{files.length} file{files.length === 1 ? '' : 's'} selected</span>
-              {files.length > 0 && <Button type="text" disabled={busy} onClick={clearSelection}>Clear selection</Button>}
-            </div>
-            <div className="dat-import-actions">
-              <Button type="primary" icon={<FileSearchOutlined aria-hidden="true" />} loading={busy && !importing} disabled={!deviceType || !files.length || Boolean(fileError) || busy} onClick={handlePreview}>Preview files</Button>
-              <Button icon={<ImportOutlined aria-hidden="true" />} loading={importing} disabled={busy || !deviceType || !readyCurrentFiles.length} onClick={handleImport}>
-                Import {readyCurrentFiles.length} ready file{readyCurrentFiles.length === 1 ? '' : 's'}
-              </Button>
-              {busy && !importing && <Button onClick={() => requestRef.current?.abort()}>Cancel preview</Button>}
-            </div>
-          </div>
-        </Card>
+    <PageContainer title="Import DAT files" subTitle="Create a measurement batch for one device type.">
+      <div className="dat-workflow" style={{
+        '--dat-accent': token.colorPrimaryText,
+        '--dat-accent-bg': token.colorPrimaryBg,
+        '--dat-accent-border': token.colorPrimaryBorder,
+        '--dat-border': token.colorBorderSecondary,
+        '--dat-muted': token.colorTextSecondary,
+        '--dat-surface': token.colorFillAlter,
+        '--dat-success': token.colorSuccessText,
+        '--dat-success-bg': token.colorSuccessBg,
+      } as CSSProperties}>
+        <ol className="dat-progress" aria-label="Import steps">
+          {importSteps.map((label, index) => (
+            <li key={label} aria-current={index === currentStep ? 'step' : undefined}>
+              <span className="dat-step-number" aria-hidden="true">{index < currentStep || imported ? <CheckOutlined /> : index + 1}</span>
+              <span>{label}</span>
+            </li>
+          ))}
+        </ol>
         {error && <Alert type="error" showIcon title={error} />}
-        {importResult && <Alert type={importResult.summary.errors || importResult.summary.skipped ? 'warning' : 'success'} showIcon
-          title={`Imported ${importResult.summary.imported} files and ${importResult.summary.test_runs} test runs`}
-          description={<List size="small" dataSource={importResult.files}
-            renderItem={(item) => <List.Item>{item.name}: {item.status}
-              {item.errors?.length ? ` — ${item.errors.join('; ')}` : ''}</List.Item>}
-          />}
-        />}
-        {importResult?.batch && <Card title="Imported serial batch"
-          extra={`Received ${formatTehranDateTime(importResult.batch.created_at)}`}>
-          <Collapse items={importResult.batch.devices.map((device) => ({
-            key: device.id,
-            label: `${device.device_type} / ${device.serial_number} · ${device.tests.length} tests`,
-            children: <List size="small" dataSource={device.tests}
-              renderItem={(test) => <List.Item>{test.name} · {formatTehranDateTime(test.executed_at)}</List.Item>}
-            />,
-          }))} />
-        </Card>}
-        {preview && <>
-          <Card title="Selection summary" extra={`Previewed by personnel code ${preview.previewed_by_code}`}>
-            <Space wrap size="large">
-              <Statistic title="Readable files" value={preview.summary.readable} />
-              <Statistic title="Errors" value={preview.summary.errors} />
-              <Statistic title="Devices" value={preview.summary.devices} />
-              <Statistic title="Tests" value={preview.summary.tests} />
-              <Statistic title="Signals" value={preview.summary.signals} />
+
+        {currentStep === 0 && <Card className="dat-panel" title={<h2 ref={stepHeading} tabIndex={-1}>Build your batch</h2>}>
+          <div className="dat-device-field">
+            <label htmlFor="dat-device-type">Device type</label>
+            <Select id="dat-device-type" aria-label="Device type" placeholder="Select device type" value={deviceType}
+              showSearch filterOption={false} options={deviceChoices} loading={loadingDevices}
+              onSearch={searchDevices} onFocus={() => searchDevices('')} disabled={busy}
+              onChange={(value: string) => { setDeviceType(value); clearSelection(); }} size="large"
+            />
+          </div>
+          <Upload.Dragger multiple accept=".dat" disabled={busy || !deviceType} fileList={files} showUploadList={false}
+            classNames={{ root: 'dat-picker', trigger: files.length ? 'dat-dropzone dat-dropzone-selected' : 'dat-dropzone' }}
+            beforeUpload={(file, selection) => {
+              if (file === selection[0]) replaceFiles(selection.map((item, index) => ({
+                uid: String(index), name: item.name, size: item.size, type: item.type, originFileObj: item,
+              })));
+              return Upload.LIST_IGNORE;
+            }}
+          >
+            <span className="dat-pick-icon" aria-hidden="true">{files.length ? <FileTextOutlined /> : <CloudUploadOutlined />}</span>
+            <span className="dat-pick-title" role="status">
+              {files.length ? selectionLabel : 'Drop DAT files here'}
+            </span>
+            <span className="dat-pick-hint">
+              {files.length ? `${fileSize(selectedBytes)} total · Browse to replace files`
+                : deviceType ? 'Or click to browse. Choose all files for this batch together.' : 'Choose a device type first.'}
+            </span>
+          </Upload.Dragger>
+          <div className="dat-selection-tools">
+            <Typography.Text type="secondary">Up to 100 files · 32 MiB per file · 128 MiB total</Typography.Text>
+            {!!files.length && <Space wrap>
+              <Button onClick={() => { setFileSearch(''); setManagingFiles(true); }} disabled={busy}>Manage files</Button>
+              <Button type="text" disabled={busy} onClick={clearSelection}>Clear selection</Button>
+            </Space>}
+          </div>
+          {fileError && <Alert type="warning" showIcon title={fileError} />}
+          <div className="dat-card-footer">
+            <Typography.Text type="secondary">Preview checks the files without saving a batch.</Typography.Text>
+            <Space wrap>
+              {busy && <Button onClick={() => requestRef.current?.abort()}>Cancel preview</Button>}
+              <Button type="primary" size="large" icon={<FileSearchOutlined />} loading={busy}
+                disabled={!deviceType || !files.length || Boolean(fileError) || busy} onClick={handlePreview}>Preview files</Button>
             </Space>
-          </Card>
-          <Table<DatFilePreview> columns={columns} dataSource={preview.files} rowKey="index" pagination={{ defaultPageSize: 10 }} scroll={{ x: 850 }}
+          </div>
+        </Card>}
+
+        <Modal open={managingFiles} title="Manage selected files" onCancel={() => setManagingFiles(false)}
+          footer={<Button type="primary" onClick={() => setManagingFiles(false)}>Done</Button>}>
+          <Space orientation="vertical" style={{ width: '100%' }}>
+            <Typography.Text type="secondary">{selectionLabel} · {fileSize(selectedBytes)}</Typography.Text>
+            <Input aria-label="Search file names" placeholder="Search file names" allowClear value={fileSearch} onChange={(event) => setFileSearch(event.target.value)} />
+            <List className="dat-managed-files" size="small" dataSource={visibleFiles}
+              locale={{ emptyText: files.length ? 'No matching file names' : 'No files selected' }}
+              renderItem={(item) => <List.Item actions={[
+                <Button key="remove" type="text" aria-label={`Remove ${item.name}`} onClick={() => removeFile(item.uid)}>Remove</Button>,
+              ]}>
+                <Typography.Text ellipsis={{ tooltip: item.name }}>{item.name}</Typography.Text>
+              </List.Item>}
+            />
+          </Space>
+        </Modal>
+
+        {!!importIssues.length && <Alert type={imported ? 'warning' : 'error'} showIcon
+          title={imported ? 'Some files could not be imported' : 'No files were imported'}
+          description={<List className="dat-managed-files" size="small" dataSource={importIssues} renderItem={(item) => (
+            <List.Item><span><strong>{item.name}</strong> — {item.errors?.join('; ') || item.status}</span></List.Item>
+          )} />}
+        />}
+        {imported && importResult && <Card className="dat-panel">
+          <div className="dat-receipt">
+            <CheckCircleFilled aria-hidden="true" />
+            <h2 ref={stepHeading} tabIndex={-1}>Batch imported</h2>
+            <p>{importResult.summary.imported} {importResult.summary.imported === 1 ? 'file' : 'files'} and {importResult.summary.test_runs} {importResult.summary.test_runs === 1 ? 'test run' : 'test runs'} saved.</p>
+            {batch && <Typography.Text type="secondary">{batch.devices.length} serials · {formatTehranDateTime(batch.created_at)}</Typography.Text>}
+            <Space wrap size="middle">
+              <Button onClick={clearSelection}>Import another batch</Button>
+              {batch && access.canViewSerialBatches && <Button type="primary" icon={<ArrowRightOutlined />}
+                onClick={() => navigate(`/serial-batches/${batch.id}`)}>Open serial batch</Button>}
+            </Space>
+          </div>
+        </Card>}
+
+        {preview && <Card className="dat-panel" title={<h2 ref={stepHeading} tabIndex={-1}>Selection summary</h2>}>
+          <div className="dat-review-header">
+            <div>
+              <Typography.Text strong>{deviceName}</Typography.Text>
+              <p>{excludedFiles ? `${excludedFiles} ${excludedFiles === 1 ? 'file will' : 'files will'} be left out of the batch. Check the file list for details.`
+                : 'All selected files are ready to import.'}</p>
+            </div>
+            <Space wrap>
+              <Button icon={<ArrowLeftOutlined />} disabled={busy} onClick={editSelection}>Change selection</Button>
+              {!!readyCurrentFiles.length && <Button type="primary" size="large" icon={<ImportOutlined />} loading={importing} disabled={busy} onClick={handleImport}>
+                Import {readyCurrentFiles.length} ready {readyCurrentFiles.length === 1 ? 'file' : 'files'}
+              </Button>}
+            </Space>
+          </div>
+          <dl className="dat-review-stats">
+            {[
+              ['Ready to import', readyCurrentFiles.length], ['Excluded', excludedFiles],
+              ['Devices found', preview.summary.devices], ['Tests found', preview.summary.tests], ['Signals found', preview.summary.signals],
+            ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+          </dl>
+          <Table<DatFilePreview> columns={columns} dataSource={preview.files} rowKey="index" size="small" pagination={{ defaultPageSize: 10 }} scroll={{ x: 680 }}
             expandable={{ rowExpandable: (record) => Boolean(record.devices?.length), expandedRowRender: (record) => (
               <Space orientation="vertical" style={{ width: '100%' }}>
                 {!!record.warnings?.length && <Alert type="warning" showIcon title="Review before importing" description={
@@ -275,8 +341,8 @@ export default function DatPreviewPage() {
               </Space>
             ) }}
           />
-        </>}
-      </Space>
+        </Card>}
+      </div>
     </PageContainer>
   );
 }

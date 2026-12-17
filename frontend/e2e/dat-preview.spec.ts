@@ -37,7 +37,7 @@ test('previews files for the selected device type', async ({ page }) => {
   expect(data.summary).toMatchObject({ files: 3, readable: 2, errors: 1 });
   expect(data.files[0].format).toBe('current');
   expect(data.files[1].format).toBe('current');
-  await expect(page.getByText('Select a device type, then preview and import DAT files', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Selection summary' })).toBeVisible();
 
   const currentRow = page.getByRole('row').filter({ hasText: 'current.dat' });
   await currentRow.getByRole('button', { name: 'Expand row', exact: true }).click();
