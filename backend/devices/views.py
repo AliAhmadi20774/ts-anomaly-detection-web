@@ -1,5 +1,6 @@
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
+from django.db.models.functions import Lower
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from django_filters import rest_framework as filters
@@ -79,7 +80,9 @@ class SignalDefinitionFilter(filters.FilterSet):
 
 
 class SignalDefinitionViewSet(ProtectedModelViewSet):
-    queryset = SignalDefinition.objects.select_related("test__device_type")
+    queryset = SignalDefinition.objects.select_related("test__device_type").order_by(
+        Lower("test__device_type__name"), Lower("test__name"), Lower("name"), "id",
+    )
     serializer_class = SignalDefinitionSerializer
     filterset_class = SignalDefinitionFilter
     search_fields = ["name", "test__name", "test__device_type__name"]

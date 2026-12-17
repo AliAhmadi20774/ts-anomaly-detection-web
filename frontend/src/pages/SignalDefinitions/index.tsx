@@ -81,11 +81,9 @@ export default function SignalDefinitionsPage() {
   };
 
   const columns: ProColumns<SignalDefinition>[] = [
+    { title: 'Device type', dataIndex: 'device_type_name', ellipsis: true, hideInTable: Boolean(selectedPath) },
+    { title: 'Test', dataIndex: 'test_name', ellipsis: true, hideInTable: Boolean(selectedPath) },
     { title: 'Signal name', dataIndex: 'name', ellipsis: true },
-    {
-      title: 'Device / Test', key: 'test_path', hideInTable: Boolean(selectedPath),
-      render: (_, record) => <Typography.Text type="secondary">{record.device_type_name} / {record.test_name}</Typography.Text>,
-    },
     {
       title: 'Actions', valueType: 'option', width: 112,
       hideInTable: !canChange && !canDelete,
@@ -130,7 +128,7 @@ export default function SignalDefinitionsPage() {
             onChange={(value: string | undefined) => changeScope(device, value)} />}
         </ListFilters>{selectedPath && <Typography.Text type="secondary">{selectedPath}</Typography.Text>}</Space>}
         pagination={listPagination}
-        scroll={{ x: selectedPath ? 320 : 560 }}
+        scroll={{ x: selectedPath ? 320 : 680 }}
         request={async (params) => {
           setLoadError(undefined);
           const result = await signalDefinitions.list({
