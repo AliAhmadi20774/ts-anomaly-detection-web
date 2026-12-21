@@ -1,5 +1,6 @@
 from devices.models import DeviceType, TestDefinition
 from dat_imports.reader import DatReadError, DatReader
+from dat_imports.validation import validate_contents
 
 
 class DatPreviewService:
@@ -31,6 +32,7 @@ class DatPreviewService:
                 if mismatch:
                     results.append({**result, **data, "status": "error", "error": mismatch})
                 else:
+                    validate_contents(data)
                     warnings = self.check_definitions(data, selected_device_type)
                     results.append({**result, **data, "status": "warning" if warnings else "ready", "warnings": warnings})
             except DatReadError as error:

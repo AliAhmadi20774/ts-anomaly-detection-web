@@ -20,13 +20,13 @@ OLD_DAT_PAYLOAD = bytes.fromhex(
 )
 
 
-def make_payload(metadata=True, serial="SN-001") -> bytes:
+def make_payload(metadata=True, serial="SN-001", date="2026-11-20T10:30:00+03:30") -> bytes:
     root = dat_pb2.Array_ProtoDevice()
     device = root.items.add(deviceSeries="Motor", serialNumber=serial)
     test = device.testResult.add(testName="Vibration")
     if metadata:
         test.operatorName = "Operator 007"
-        test.date = "1405/08/28 10:30"
+        test.date = date
         table = test.flatResultDataTable
         table.ColumnNames.extend(["Name", "Value"])
         table.FlattendRows.extend(["RMS", "1.2", "Peak", "3.4"])
@@ -45,7 +45,7 @@ class DatReaderTests(SimpleTestCase):
         self.reader = DatReader()
 
     def test_current_format_reads_metadata_and_flat_table(self) -> None:
-        _, data = self.reader.read(make_upload())
+        _, data = self.reader.read(make_upload(make_payload(date="1405/08/28 10:30")))
         self.assertEqual(data["format"], "current")
         test = data["devices"][0]["tests"][0]
         self.assertEqual(test["operator_name"], "Operator 007")
@@ -141,6 +141,33 @@ class DatPreviewApiTests(APITestCase):
         self.assertEqual(response.data["summary"]["readable"], 2)
         self.assertEqual([item["status"] for item in response.data["files"]], ["ready", "ready"])
         self.assertEqual(response.data["files"][0]["devices"], response.data["files"][1]["devices"])
+
+    def test_preview_and_import_reject_the_same_invalid_file_content(self) -> None:
+        duplicate = dat_pb2.Array_ProtoDevice.FromString(make_payload())
+        duplicate.items[0].testResult[0].signals.add(name="signal1").data.append(123)
+        long_operator = dat_pb2.Array_ProtoDevice.FromString(make_payload())
+        long_operator.items[0].testResult[0].operatorName = "a" * 256
+        for payload, reason in (
+            (duplicate.SerializeToString(), "duplicate signal names"),
+            (make_payload(date="1405/08/28 10:30"), "ISO 8601 date with timezone"),
+            (make_payload(date="2026-11-20T10:30:00"), "ISO 8601 date with timezone"),
+            (make_payload(date="2026-02-30T10:30:00Z"), "ISO 8601 date with timezone"),
+            (make_payload(serial="S" * 129), "128 characters"),
+            (long_operator.SerializeToString(), "operator name is too long"),
+        ):
+            with self.subTest(reason=reason, payload=payload[:30]):
+                preview = self.post_preview({"files": [make_upload(payload)]}, format="multipart")
+                self.assertEqual(preview.status_code, 200)
+                item = preview.data["files"][0]
+                self.assertEqual(item["status"], "error")
+                self.assertIn(reason, item["error"])
+                imported = self.client.post(reverse("dat-import"), {
+                    "device_type": str(self.device.pk), "files": [make_upload(payload)],
+                }, format="multipart")
+                self.assertEqual(imported.status_code, 200)
+                self.assertEqual(imported.data["files"][0]["status"], "error")
+                self.assertEqual(imported.data["files"][0]["errors"], [item["error"]])
+                self.assertIsNone(imported.data["batch"])
 
     def test_selected_device_type_is_required_and_mismatch_is_error(self) -> None:
         missing = self.client.post(self.url, {"files": [make_upload()]}, format="multipart")

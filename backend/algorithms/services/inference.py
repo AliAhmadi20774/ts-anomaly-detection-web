@@ -13,7 +13,9 @@ from django.db import DatabaseError, transaction
 from django.utils import timezone
 
 from algorithms.analysis_jobs.labels import with_task_test_name
-from algorithms.models import AnalysisRun, AnalysisJobTask, SectionModelConfig, SectionModelInput, WindowResult
+from algorithms.models import (
+    AnalysisJob, AnalysisJobTask, AnalysisRun, SectionModelConfig, SectionModelInput, WindowResult,
+)
 from algorithms.preprocessing.pipeline import iter_preprocessed_windows
 from algorithms.preprocessing.windowing import SampleWindow
 from algorithms.runtimes.contracts import ReconstructionRuntime
@@ -35,6 +37,10 @@ class AnalysisExecutionError(Exception):
     def __init__(self, analysis_run_id: UUID):
         self.analysis_run_id = analysis_run_id
         super().__init__("Analysis execution failed.")
+
+
+class AnalysisLeaseLostError(RuntimeError):
+    """Raised when a batch job task or run is no longer active before commit."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,6 +311,21 @@ def run_analysis(
     return analysis
 
 
+def _lock_active_job_task(job_task_id) -> None:
+    """Lock job then task (matching interrupt_stale_jobs order) and require both running."""
+    job_id = AnalysisJobTask.objects.filter(pk=job_task_id).values_list("job_id", flat=True).first()
+    if job_id is None:
+        raise AnalysisLeaseLostError("Batch worker lease expired.")
+    if AnalysisJob.objects.select_for_update().filter(
+        pk=job_id, status=AnalysisJob.Status.RUNNING,
+    ).values_list("pk", flat=True).first() is None:
+        raise AnalysisLeaseLostError("Batch worker lease expired.")
+    if AnalysisJobTask.objects.select_for_update().filter(
+        pk=job_task_id, status=AnalysisJobTask.Status.RUNNING,
+    ).values_list("pk", flat=True).first() is None:
+        raise AnalysisLeaseLostError("Batch worker lease expired.")
+
+
 def begin_analysis(test_run_id, config_id, *, job_task_id=None) -> tuple[AnalysisRun, PreparedSection]:
     """Persist an attempt before any preprocessing or inference begins."""
     if not transaction.get_autocommit():
@@ -317,12 +338,21 @@ def begin_analysis(test_run_id, config_id, *, job_task_id=None) -> tuple[Analysi
         settings_snapshot=_settings_snapshot(config, bindings),
     )
     analysis.full_clean()
-    analysis.save(force_insert=True)
+    if job_task_id is not None:
+        with transaction.atomic():
+            _lock_active_job_task(job_task_id)
+            analysis.save(force_insert=True)
+    else:
+        analysis.save(force_insert=True)
     return analysis, PreparedSection(test_run, config, bindings)
 
 
 def save_analysis_result(analysis: AnalysisRun, result: AnalysisResult, plot) -> None:
     """Commit the window rows and successful outcome together."""
+    if analysis.job_task_id is not None and not AnalysisJobTask.objects.filter(
+        pk=analysis.job_task_id, status=AnalysisJobTask.Status.RUNNING, job__status=AnalysisJob.Status.RUNNING,
+    ).exists():
+        raise AnalysisLeaseLostError("Batch worker lease expired.")
     if plot is not None:
         from algorithms.analysis_jobs.images import save_analysis_image
 
@@ -339,17 +369,32 @@ def save_analysis_result(analysis: AnalysisRun, result: AnalysisResult, plot) ->
         except Exception:
             logger.exception("Image generation failed for analysis %s; preserving scored results.", analysis.pk)
             analysis.image_error = True
-    with transaction.atomic():
-        WindowResult.objects.bulk_create([
-            WindowResult(
-                analysis_run=analysis, start_sample=window.start_sample, end_sample=window.end_sample,
-                score=window.score, status=window.status,
-            )
-            for window in result.windows
-        ], batch_size=1000)
-        analysis.status = AnalysisRun.Status.SUCCEEDED
-        analysis.finished_at = timezone.now()
-        analysis.save(update_fields=["status", "finished_at", "image", "image_error"])
+    try:
+        with transaction.atomic():
+            if analysis.job_task_id is not None:
+                _lock_active_job_task(analysis.job_task_id)
+            if AnalysisRun.objects.select_for_update().filter(
+                pk=analysis.pk, status=AnalysisRun.Status.RUNNING,
+            ).values_list("pk", flat=True).first() is None:
+                raise AnalysisLeaseLostError("Analysis run is no longer active.")
+            WindowResult.objects.bulk_create([
+                WindowResult(
+                    analysis_run=analysis, start_sample=window.start_sample, end_sample=window.end_sample,
+                    score=window.score, status=window.status,
+                )
+                for window in result.windows
+            ], batch_size=1000)
+            analysis.status = AnalysisRun.Status.SUCCEEDED
+            analysis.finished_at = timezone.now()
+            analysis.save(update_fields=["status", "finished_at", "image", "image_error"])
+    except AnalysisLeaseLostError:
+        if analysis.image:
+            try:
+                analysis.image.delete(save=False)
+            except Exception:
+                logger.exception("Could not remove uncommitted image for analysis %s.", analysis.pk)
+            analysis.image = ""
+        raise
 
 
 def save_analysis_failure(analysis: AnalysisRun, error: Exception) -> None:
@@ -358,12 +403,24 @@ def save_analysis_failure(analysis: AnalysisRun, error: Exception) -> None:
             analysis.image.delete(save=False)
         except Exception:
             logger.exception("Could not remove uncommitted image for analysis %s.", analysis.pk)
+        analysis.image = ""
+    if isinstance(error, AnalysisLeaseLostError):
+        return
     analysis.status = AnalysisRun.Status.FAILED
     analysis.finished_at = timezone.now()
     message = "; ".join(error.messages) if isinstance(error, ValidationError) else str(error)
     analysis.error_message = message.strip()[:4000] or type(error).__name__
     try:
-        analysis.save(update_fields=["status", "finished_at", "error_message"])
+        with transaction.atomic():
+            if analysis.job_task_id is not None:
+                _lock_active_job_task(analysis.job_task_id)
+            if AnalysisRun.objects.select_for_update().filter(
+                pk=analysis.pk, status=AnalysisRun.Status.RUNNING,
+            ).values_list("pk", flat=True).first() is None:
+                return
+            analysis.save(update_fields=["status", "finished_at", "error_message"])
+    except AnalysisLeaseLostError:
+        return
     except DatabaseError:
         # A database outage must not hide the original execution failure.
         logger.exception("Could not record failure for analysis %s.", analysis.pk)

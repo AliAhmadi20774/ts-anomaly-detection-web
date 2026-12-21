@@ -132,6 +132,10 @@ export default function SignalChart({
     .filter((signal) => signal.samples.length && (!initialVisibleSignalIds || initialVisibleSignalIds.has(signal.id)))
     .map((signal) => signal.id));
   const selectedRef = useRef(selected);
+  const sectionsRef = useRef(sections);
+  const showSectionTimelineRef = useRef(showSectionTimeline);
+  const signalKey = useMemo(() => signals.map((signal) => signal.id).join('\0'), [signals]);
+  const previousSignalKey = useRef(signalKey);
   const [panning, setPanning] = useState(false);
   const [selection, setSelection] = useState<Selection>();
   const [hovered, setHovered] = useState<SamplePoint>();
@@ -232,8 +236,10 @@ export default function SignalChart({
       });
       if (!Number.isFinite(low)) { low = 0; high = 1; }
       const padding = (high - low || Math.abs(high) || 1) * 0.06;
+      const activeSections = sectionsRef.current;
+      const timelineEnabled = showSectionTimelineRef.current;
       const regions: NonNullable<LineSeriesOption['markArea']>['data'] = [];
-      for (const section of showSectionTimeline ? [] : sections ?? []) {
+      for (const section of timelineEnabled ? [] : activeSections ?? []) {
         regions.push([
           { name: section.name, xAxis: section.startTime, itemStyle: { color: 'transparent' },
             label: { show: true, position: 'insideTop', color: '#667085', fontSize: 11 } },
@@ -241,30 +247,30 @@ export default function SignalChart({
         ]);
       }
       // Draw warnings first so critical regions remain visible where sections overlap.
-      for (const section of sections ?? []) {
+      for (const section of activeSections ?? []) {
         for (const [start, end] of section.warningRanges ?? []) regions.push([
           { xAxis: start, itemStyle: { color: 'rgba(250,173,20,0.22)' } }, { xAxis: end },
         ]);
       }
-      for (const section of sections ?? []) {
+      for (const section of activeSections ?? []) {
         for (const [start, end] of section.criticalRanges ?? section.anomalyRanges) regions.push([
           { xAxis: start, itemStyle: { color: 'rgba(239,68,68,0.14)' } }, { xAxis: end },
         ]);
       }
-      if (sections?.length) series.push({
+      if (activeSections?.length) series.push({
         id: 'analysis-sections', type: 'line', data: [], silent: true,
         // Keep saved decision overlays independent of signal visibility and sampling.
         markArea: { silent: true, label: { show: false }, data: regions },
         markLine: { silent: true, symbol: 'none', label: { show: false },
           lineStyle: { color: '#98a2b3', type: 'dashed', width: 1 },
-          data: [...new Set(sections.flatMap((section) => [section.startTime, section.endTime]))].map((xAxis) => ({ xAxis })) },
+          data: [...new Set(activeSections.flatMap((section) => [section.startTime, section.endTime]))].map((xAxis) => ({ xAxis })) },
       });
       instance.setOption({
         yAxis: { min: low - padding, max: high + padding }, series,
         ...(resetValueZoom ? { dataZoom: [{ id: 'value-inside', start: 0, end: 100 }] } : {}),
       }, { replaceMerge: ['series'] });
       renderedLines.current = lines;
-      if (showSectionTimeline) {
+      if (timelineEnabled) {
         const left = instance.convertToPixel({ xAxisIndex: 0 }, start / 100 * timeMax) as number;
         const right = instance.getWidth() - (instance.convertToPixel({ xAxisIndex: 0 }, end / 100 * timeMax) as number);
         if (Number.isFinite(left) && Number.isFinite(right)) {
@@ -370,7 +376,22 @@ export default function SignalChart({
       chart.current = null;
       redraw.current = () => {};
     };
-  }, [traces, sampleRate, sampleCount, timeMax, validRate, updateHover, grid, horizontalPan.activeRef, horizontalPan.stop, sections, showSectionTimeline, cancelDrag]);
+  }, [traces, sampleRate, sampleCount, timeMax, validRate, updateHover, grid, horizontalPan.activeRef, horizontalPan.stop, cancelDrag]);
+
+  useEffect(() => {
+    if (sectionsRef.current === sections && showSectionTimelineRef.current === showSectionTimeline) return;
+    sectionsRef.current = sections;
+    showSectionTimelineRef.current = showSectionTimeline;
+    redraw.current(false);
+  }, [sections, showSectionTimeline]);
+
+  useEffect(() => {
+    if (previousSignalKey.current === signalKey) return;
+    previousSignalKey.current = signalKey;
+    setSelected(signals
+      .filter((signal) => signal.samples.length && (!initialVisibleSignalIds || initialVisibleSignalIds.has(signal.id)))
+      .map((signal) => signal.id));
+  }, [signalKey, signals, initialVisibleSignalIds]);
 
   useEffect(() => {
     selectedRef.current = selected;

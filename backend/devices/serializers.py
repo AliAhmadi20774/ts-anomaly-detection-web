@@ -1,6 +1,8 @@
 import math
 
-from django.db import transaction
+from django.core.validators import ProhibitNullCharactersValidator
+from django.db import IntegrityError, transaction
+from django.shortcuts import get_object_or_404
 from rest_framework import serializers
 
 from devices.models import DeviceRun, DeviceType, MeasurementBatch, SignalDefinition, TestDefinition, TestRun
@@ -28,6 +30,17 @@ class TestDefinitionSerializer(serializers.ModelSerializer):
             )
         return value
 
+    @transaction.atomic
+    def update(self, instance: TestDefinition, validated_data: dict) -> TestDefinition:
+        # Section configuration writes lock the same test row.
+        instance = get_object_or_404(TestDefinition.objects.select_for_update(), pk=instance.pk)
+        rate = validated_data.get("sample_rate_hz", instance.sample_rate_hz)
+        if rate != instance.sample_rate_hz and instance.analysis_sections.exists():
+            raise serializers.ValidationError({
+                "sample_rate_hz": "The sample rate cannot be changed while this test has analysis sections. Use a new test definition for a different rate.",
+            })
+        return super().update(instance, validated_data)
+
 
 class SignalDefinitionSerializer(serializers.ModelSerializer):
     test_name = serializers.CharField(source="test.name", read_only=True)
@@ -41,7 +54,11 @@ class SignalDefinitionSerializer(serializers.ModelSerializer):
 
 class TestRunSerializer(serializers.ModelSerializer):
     test_name = serializers.CharField(source="test.name", read_only=True)
-    device_serial_number = serializers.CharField(source="device_run.serial_number", max_length=128)
+    device_serial_number = serializers.CharField(
+        source="device_run.serial_number",
+        max_length=128,
+        validators=[ProhibitNullCharactersValidator()],
+    )
     device_type = serializers.UUIDField(source="device_run.device_type_id", read_only=True)
     device_type_name = serializers.CharField(source="device_run.device_type.name", read_only=True)
     created_at = serializers.DateTimeField(source="device_run.batch.created_at", read_only=True)
@@ -67,8 +84,13 @@ class TestRunSerializer(serializers.ModelSerializer):
 
     def validate_device_serial_number(self, value: str) -> str:
         if self.instance and value != self.instance.device_run.serial_number:
-            if self.instance.device_run.test_runs.exclude(pk=self.instance.pk).exists():
+            device_run = self.instance.device_run
+            if device_run.test_runs.exclude(pk=self.instance.pk).exists():
                 raise serializers.ValidationError("The serial number of a shared device run cannot be changed.")
+            if DeviceRun.objects.filter(
+                batch_id=device_run.batch_id, device_type_id=device_run.device_type_id, serial_number=value,
+            ).exclude(pk=device_run.pk).exists():
+                raise serializers.ValidationError("This serial number already exists in the same measurement batch.")
         return value
 
     @transaction.atomic
@@ -83,10 +105,26 @@ class TestRunSerializer(serializers.ModelSerializer):
     def update(self, instance: TestRun, validated_data: dict) -> TestRun:
         device_data = validated_data.pop("device_run", {})
         serial_number = device_data.get("serial_number")
-        if serial_number is not None and serial_number != instance.device_run.serial_number:
+        if serial_number is not None:
             with transaction.atomic():
-                instance.device_run.serial_number = serial_number
-                instance.device_run.save(update_fields=["serial_number"])
+                device_run = DeviceRun.objects.select_for_update().get(pk=instance.device_run_id)
+                if serial_number != device_run.serial_number:
+                    if device_run.test_runs.exclude(pk=instance.pk).exists():
+                        raise serializers.ValidationError({
+                            "device_serial_number": "The serial number of a shared device run cannot be changed.",
+                        })
+                    device_run.serial_number = serial_number
+                    try:
+                        with transaction.atomic():
+                            device_run.save(update_fields=["serial_number"])
+                    except IntegrityError as error:
+                        constraint = getattr(getattr(error.__cause__, "diag", None), "constraint_name", None)
+                        if constraint == "device_runs_batch_type_serial_unique":
+                            raise serializers.ValidationError({
+                                "device_serial_number": "This serial number already exists in the same measurement batch.",
+                            }) from error
+                        raise
+                    instance.device_run = device_run
                 return super().update(instance, validated_data)
         return super().update(instance, validated_data)
 

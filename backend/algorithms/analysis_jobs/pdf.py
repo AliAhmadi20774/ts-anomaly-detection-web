@@ -43,6 +43,8 @@ def _styles():
         "title": ParagraphStyle("Title", parent=body, fontName="ReportSans-Bold", fontSize=19, leading=24, spaceAfter=8),
         "heading": ParagraphStyle("Heading", parent=body, fontName="ReportSans-Bold", fontSize=12, leading=17,
                                   spaceBefore=14, spaceAfter=8, keepWithNext=True),
+        "chart_heading": ParagraphStyle("ChartHeading", parent=body, fontName="ReportSans-Bold", fontSize=12, leading=17,
+                                        spaceBefore=0, spaceAfter=8, keepWithNext=False),
         "muted": ParagraphStyle("Muted", parent=body, textColor=_MUTED, spaceAfter=8),
         "cell": ParagraphStyle("Cell", parent=body, fontSize=8, leading=11),
     }
@@ -132,6 +134,9 @@ def build_serial_pdf(job, device_run_id):
         if len(intervals) > 1:
             elements.extend([Spacer(1, 10), _table(intervals, [width * n for n in (.46, .18, .18, .18)], styles)])
     missing_charts = 0
+    # SimpleDocTemplate's Frame subtracts 6 pt padding on every edge.
+    frame_width = width - 12
+    frame_height = document.height - 12
     for rows in groups.values():
         for task, section, _ in rows:
             if section["decision"] != "anomaly":
@@ -140,15 +145,31 @@ def build_serial_pdf(job, device_run_id):
             if not analysis.image:
                 missing_charts += 1
                 continue
+            heading = _paragraph(f"{task.test_name} / {task.section_name} / {task.config_name}", styles["chart_heading"])
+            subtitle = _paragraph("Model input and reconstruction after the configured preprocessing.", styles["muted"])
+            _, heading_height = heading.wrap(frame_width, frame_height)
+            _, subtitle_height = subtitle.wrap(frame_width, frame_height)
+            used_height = (
+                heading_height
+                + max(heading.getSpaceAfter(), subtitle.getSpaceBefore())
+                + subtitle_height
+                + subtitle.getSpaceAfter()
+                + 4
+            )
+            available_height = frame_height - used_height
             try:
                 with analysis.image.open("rb") as source:
                     image = Image(BytesIO(source.read()))
-                    image._restrictSize(width, document.height - 60)
+                    if available_height >= 120:
+                        image._restrictSize(frame_width, available_height)
+                        chart_elements = [PageBreak(), heading, subtitle, image]
+                    else:
+                        image._restrictSize(frame_width, frame_height - 4)
+                        chart_elements = [PageBreak(), heading, subtitle, PageBreak(), image]
             except (OSError, ValueError):
                 missing_charts += 1
                 continue
-            elements.extend([PageBreak(), _paragraph(f"{task.test_name} / {task.section_name} / {task.config_name}", styles["heading"]),
-                             _paragraph("Model input and reconstruction after the configured preprocessing.", styles["muted"]), image])
+            elements.extend(chart_elements)
     if missing_charts:
         elements.extend([Spacer(1, 10), _paragraph(
             f"Saved charts unavailable for {missing_charts} anomalous analyses. Numerical results are included above.", styles["muted"])])

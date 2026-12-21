@@ -4,7 +4,7 @@ import { ModalForm, PageContainer, ProFormText, ProTable } from '@ant-design/pro
 import { useModel } from '@umijs/max';
 import { Alert, App, Button, Popconfirm, Space } from 'antd';
 import { useRef, useState } from 'react';
-import { FilterSearch, ListFilters, listPagination, listTableDefaults } from '@/components/ListFilters';
+import { FilterSearch, ListFilters, listPagination, listTableDefaults, reloadAfterListDelete } from '@/components/ListFilters';
 import { hasPermission } from '@/services/auth';
 import { type DeviceType, type DeviceTypeInput, deviceTypes } from '@/services/definitions';
 
@@ -26,7 +26,7 @@ export default function DeviceTypesPage() {
     try {
       await deviceTypes.remove(record.id);
       message.success('Device type deleted.');
-      void actionRef.current?.reload();
+      reloadAfterListDelete(actionRef.current);
     } catch (error) {
       message.error(error instanceof Error ? error.message : 'Delete failed.');
     }

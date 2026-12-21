@@ -10,6 +10,7 @@ automatically, because some analyses may already have committed.
 from datetime import timedelta
 import logging
 from threading import Event, Lock, Thread
+from time import monotonic
 from uuid import UUID
 
 from django.conf import settings
@@ -117,6 +118,9 @@ def process_next_job() -> bool:
         job.started_at = job.heartbeat_at = timezone.now()
         job.save(update_fields=["status", "started_at", "heartbeat_at"])
     running_job = AnalysisJob.objects.filter(pk=job.pk, status="running")
+    cancel_event = Event()
+    lease_seconds = getattr(settings, "ANALYSIS_BATCH_LEASE_SECONDS", 120)
+    last_heartbeat = monotonic()
     try:
         items = [PlannedAnalysisTask(
             serial_number=item.device_run.serial_number, device_run_id=item.device_run_id, test_id=item.test_id,
@@ -124,20 +128,54 @@ def process_next_job() -> bool:
         ) for item in job.items.select_related("device_run").order_by("position")]
 
         def heartbeat(*_):
-            running_job.update(heartbeat_at=timezone.now())
+            nonlocal last_heartbeat
+            if cancel_event.is_set():
+                return
+            try:
+                updated = running_job.update(heartbeat_at=timezone.now())
+            except DatabaseError:
+                if monotonic() - last_heartbeat >= lease_seconds:
+                    logger.warning("Batch analysis job %s lost database heartbeat past lease.", job.pk)
+                    cancel_event.set()
+                raise
+            if not updated:
+                logger.warning("Batch analysis job %s lost its running lease.", job.pk)
+                cancel_event.set()
+                return
+            last_heartbeat = monotonic()
 
         def save_item(item):
-            AnalysisJobTask.objects.filter(
-                pk=item.job_task_id, job_id=job.pk, job__status="running",
-            ).update(status=item.status, error_message=item.error_message)
+            if cancel_event.is_set():
+                return
+            with transaction.atomic():
+                # Lock the job first, like recovery and inference, so the lease
+                # check cannot use an old snapshot while waiting on a task row.
+                updated = running_job.select_for_update().exists() and AnalysisJobTask.objects.filter(
+                    pk=item.job_task_id, job_id=job.pk,
+                ).update(status=item.status, error_message=item.error_message)
+            if not updated:
+                logger.warning("Batch analysis job %s is no longer running while saving task %s.", job.pk, item.job_task_id)
+                cancel_event.set()
+                return
             heartbeat()
 
-        execute_analysis_plan(items, max_workers=workers, on_progress=heartbeat,
-                           on_item_finished=save_item, generate_images=job.generate_images,
-                           generate_normal_images=job.generate_normal_images)
-        running_job.update(status="completed", finished_at=timezone.now(), heartbeat_at=timezone.now())
+        execute_analysis_plan(
+            items, max_workers=workers, on_progress=heartbeat,
+            on_item_finished=save_item, generate_images=job.generate_images,
+            generate_normal_images=job.generate_normal_images,
+            cancel_event=cancel_event,
+        )
+        if cancel_event.is_set():
+            close_old_connections()
+            with transaction.atomic():
+                if running_job.update(status="interrupted", finished_at=timezone.now()):
+                    _finish_abandoned_items([job.pk])
+        else:
+            running_job.update(status="completed", finished_at=timezone.now(), heartbeat_at=timezone.now())
     except Exception:
+        cancel_event.set()
         logger.exception("Batch analysis job %s failed.", job.pk)
+        close_old_connections()
         with transaction.atomic():
             if running_job.update(status="failed", finished_at=timezone.now()):
                 _finish_abandoned_items([job.pk])

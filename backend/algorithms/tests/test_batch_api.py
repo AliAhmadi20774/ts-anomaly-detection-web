@@ -1,15 +1,20 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
+from queue import Queue
 from tempfile import TemporaryDirectory
+from threading import Event
+from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.db import DatabaseError, connections
+from django.core.files.base import ContentFile
+from django.db import DatabaseError, connection, connections, transaction
 from django.urls import reverse
 from django.utils import timezone
 from django.test import override_settings
@@ -17,7 +22,9 @@ from rest_framework.test import APIClient, APITransactionTestCase
 import torch
 from pypdf import PdfReader
 
+from algorithms.analysis_jobs.execution import _begin_task
 from algorithms.analysis_jobs.jobs import AnalysisAlreadyRunning, create_analysis_job, interrupt_stale_jobs, process_next_job
+from algorithms.services.inference import AnalysisLeaseLostError, PreparedSection, _read_configuration, begin_analysis, save_analysis_result
 from algorithms.services.model_cache import model_cache
 from algorithms.models import (
     Algorithm, AnalysisRun, AnalysisJob, AnalysisJobTask, ModelVersion,
@@ -419,6 +426,68 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         self.assertEqual(job.items.filter(status="succeeded").count(), 2)
         self.assertEqual(AnalysisRun.objects.count(), 2)
 
+    def test_task_completion_cannot_overwrite_concurrent_stale_recovery(self):
+        def complete_task(item, *, on_item_finished, **_):
+            on_item_finished(replace(item, status="failed", error_message="Stale task error."))
+
+        self.assert_stale_recovery_preserves_task(complete_task)
+
+    def test_task_start_cannot_overwrite_concurrent_stale_recovery(self):
+        def start_task(item, *, cancel_event, **_):
+            _begin_task(0, item, lambda *_: None, cancel_event)
+
+        self.assert_stale_recovery_preserves_task(start_task)
+
+    def assert_stale_recovery_preserves_task(self, write_task):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires PostgreSQL row locks and pg_blocking_pids.")
+        job = self.create_job(self.test.pk)
+        task = job.items.order_by("position").first()
+        coordinator_pid = Queue()
+        write = Event()
+
+        def execute(items, **callbacks):
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                coordinator_pid.put(cursor.fetchone()[0])
+            if not write.wait(timeout=15):
+                raise TimeoutError("Stale recovery did not reach the task write.")
+            write_task(items[0], **callbacks)
+
+        def process():
+            try:
+                return process_next_job()
+            finally:
+                connections.close_all()
+
+        with patch("algorithms.analysis_jobs.jobs.execute_analysis_plan", side_effect=execute), \
+                ThreadPoolExecutor(max_workers=1) as executor:
+            old_worker = executor.submit(process)
+            pid = coordinator_pid.get(timeout=15)
+            AnalysisJob.objects.filter(pk=job.pk).update(heartbeat_at=timezone.now() - timedelta(minutes=10))
+            with transaction.atomic(), connection.cursor() as cursor:
+                interrupt_stale_jobs()
+                task.refresh_from_db()
+                recovered = (task.status, task.error_message)
+                self.assertEqual(task.status, "interrupted")
+                write.set()
+                # Do not commit until the old worker's statement is actually blocked.
+                deadline = monotonic() + 10
+                while True:
+                    cursor.execute("SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", [pid])
+                    if cursor.fetchone()[0]:
+                        break
+                    if monotonic() >= deadline:
+                        self.fail("The stale coordinator did not wait on the recovery transaction.")
+                    sleep(0.01)
+            self.assertTrue(old_worker.result(timeout=15))
+
+        job.refresh_from_db()
+        task.refresh_from_db()
+        self.assertEqual(job.status, "interrupted")
+        self.assertEqual((task.status, task.error_message), recovered)
+        self.assertFalse(AnalysisRun.objects.filter(job_task=task).exists())
+
     def test_normal_filter_includes_successful_normal_tests_but_not_skips(self):
         SectionModelConfig.objects.filter(pk=self.config.pk).update(threshold=100, critical_threshold=100)
         job = self.create_job()
@@ -774,3 +843,157 @@ class BatchAnalysisApiTests(APITransactionTestCase):
         for serial in response.data["results"]:
             self.assertEqual((serial["evaluated_tests"], serial["test_count"]), (1, 1))
             self.assertEqual((serial["tests"][0]["anomalous_sections"], serial["tests"][0]["total_sections"]), (1, 1))
+
+    def test_interrupted_worker_stops_without_overwriting_results_or_blocking_requeued_job(self):
+        self.config.batch_size = 1
+        self.config.save(update_fields=["batch_size"])
+        job1 = self.image_job()
+        entered = Event()
+        release = Event()
+        predict_calls = []
+
+        def slow_then_fast(data, *, reconstruction_repeats):
+            predict_calls.append(len(data))
+            if not entered.is_set():
+                entered.set()
+                self.assertTrue(release.wait(timeout=15))
+            inputs = torch.tensor(data, dtype=torch.float64)
+            return SimpleNamespace(
+                scores=inputs.square().mean(dim=(1, 2)),
+                reconstruction=torch.zeros_like(inputs),
+                reconstruction_repeats=reconstruction_repeats,
+            )
+
+        self.runtime.predict = slow_then_fast
+
+        def run_old_worker():
+            try:
+                return process_next_job()
+            finally:
+                connections.close_all()
+
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime), ThreadPoolExecutor(max_workers=1) as executor:
+            old_future = executor.submit(run_old_worker)
+            self.assertTrue(entered.wait(timeout=15))
+
+            # Expire job1's lease and interrupt it while old worker is still inside predict().
+            AnalysisJob.objects.filter(pk=job1.pk).update(heartbeat_at=timezone.now() - timedelta(minutes=10))
+            interrupt_stale_jobs()
+
+            # Requeue and complete job2 with a fresh model version so it finishes while old worker is still blocked.
+            second_version = ModelVersion.objects.create(
+                algorithm=self.config.model_version.algorithm, version=2,
+                architecture_params=self.config.model_version.architecture_params,
+                input_spec=self.config.model_version.input_spec,
+                preprocessing=self.config.model_version.preprocessing,
+            )
+            self.config.model_version = second_version
+            self.config.save(update_fields=["model_version"])
+            job2 = self.create_job(self.test.pk)
+            self.assertTrue(process_next_job())
+            release.set()
+            self.assertTrue(old_future.result(timeout=15))
+
+        job1.refresh_from_db()
+        job2.refresh_from_db()
+        self.assertEqual(job1.status, "interrupted")
+        self.assertEqual(job2.status, "completed")
+        self.assertEqual(list(job1.items.values_list("status", flat=True)), ["interrupted", "interrupted"])
+        self.assertEqual(list(job2.items.values_list("status", flat=True)), ["succeeded", "succeeded"])
+
+        job1_runs = AnalysisRun.objects.filter(job_task__job=job1)
+        self.assertEqual(job1_runs.count(), 1)
+        self.assertEqual(job1_runs.get().status, "failed")
+        self.assertEqual(job1_runs.get().error_message, "Batch worker lease expired.")
+        self.assertEqual(WindowResult.objects.filter(analysis_run__job_task__job=job1).count(), 0)
+        self.assertEqual(list(Path(self.media_root).rglob("*.png")), [])
+
+        job2_runs = AnalysisRun.objects.filter(job_task__job=job2)
+        self.assertEqual(job2_runs.count(), 2)
+        self.assertTrue(all(run.status == "succeeded" for run in job2_runs))
+        self.assertEqual(WindowResult.objects.filter(analysis_run__job_task__job=job2).count(), 6)
+
+    def test_begin_and_save_analysis_refuse_interrupted_job_and_clean_up_uncommitted_image(self):
+        job = self.image_job()
+        AnalysisJob.objects.filter(pk=job.pk).update(status="running", heartbeat_at=timezone.now())
+        task1, task2 = list(job.items.order_by("position"))
+        AnalysisJobTask.objects.filter(pk=task1.pk).update(status="running")
+        analysis, prepared = begin_analysis(task1.test_run_id, task1.config_id, job_task_id=task1.pk)
+        prepared.enable_plot()
+        windows = list(prepared.iter_windows(None))
+        prepared.record(windows, [10.0] * len(windows), [[[0.0]] * 2 for _ in windows])
+        result = prepared.result()
+
+        # Simulate lease expiry right before commit and before starting task2.
+        AnalysisJob.objects.filter(pk=job.pk).update(heartbeat_at=timezone.now() - timedelta(minutes=10))
+        interrupt_stale_jobs()
+
+        with self.assertRaises(AnalysisLeaseLostError):
+            save_analysis_result(analysis, result, prepared.plot)
+        analysis.refresh_from_db()
+        self.assertEqual(analysis.status, "failed")
+        self.assertEqual(analysis.error_message, "Batch worker lease expired.")
+        self.assertEqual(analysis.windows.count(), 0)
+        self.assertFalse(analysis.image)
+        self.assertEqual(list(Path(self.media_root).rglob("*.png")), [])
+
+        with self.assertRaises(AnalysisLeaseLostError):
+            begin_analysis(task2.test_run_id, task2.config_id, job_task_id=task2.pk)
+        self.assertEqual(AnalysisRun.objects.count(), 1)
+
+    def test_item_persistence_database_error_stops_workers_and_marks_job_failed(self):
+        job = self.create_job(self.test.pk)
+        original_filter = AnalysisJobTask.objects.filter
+
+        def fail_task_save(*args, **kwargs):
+            if "pk" in kwargs and "job_id" in kwargs:
+                raise DatabaseError("Simulated dropped connection")
+            return original_filter(*args, **kwargs)
+
+        with patch("algorithms.services.inference.load_model", return_value=self.runtime), \
+                patch.object(AnalysisJobTask.objects, "filter", side_effect=fail_task_save), \
+                self.assertLogs("algorithms.analysis_jobs.jobs", level="ERROR"):
+            self.assertTrue(process_next_job())
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, "failed")
+        self.assertIsNotNone(job.finished_at)
+
+    def test_pdf_wraps_long_chart_headings_without_layout_error_or_splitting_chart_from_title(self):
+        from PIL import Image as PILImage
+
+        long_test = "Endurance & vibration thermal qualification " * 4
+        long_section = "High-pressure ramp-up transient window " * 3
+        long_config = "LSTM autoencoder multi-channel detector " * 3
+        TestDefinition.objects.filter(pk=self.test.pk).update(name=long_test)
+        TestSection.objects.filter(pk=self.config.section_id).update(name=long_section[:160])
+        SectionModelConfig.objects.filter(pk=self.config.pk).update(name=long_config[:160])
+        job = self.image_job()
+        self.execute()
+
+        # Replace saved image with a tall 1:1 PNG to ensure vertical sizing respects wrapped header height.
+        analysis = AnalysisRun.objects.get(test_run=self.runs[0])
+        tall_png = BytesIO()
+        PILImage.new("RGB", (1200, 1200), "white").save(tall_png, format="PNG")
+        analysis.image.storage.delete(analysis.image.name)
+        analysis.image.storage.save(analysis.image.name, ContentFile(tall_png.getvalue()))
+
+        url = reverse("analysis-job-pdf", args=[job.pk])
+        response = self.client.get(url, {"device_run": self.runs[0].device_run_id})
+        self.assertEqual(response.status_code, 200)
+        reader = PdfReader(BytesIO(b"".join(response.streaming_content)))
+        response.close()
+        self.assertEqual(len(reader.pages), 2)
+        self.assertEqual(len(reader.pages[1].images), 1)
+        self.assertIn(long_section[:40], reader.pages[1].extract_text())
+
+        # Extreme heading length (>1 page of heading space) still renders cleanly without LayoutError.
+        TestDefinition.objects.filter(pk=self.test.pk).update(name="Extreme_heading_segment " * 150)
+        job_extreme = self.image_job()
+        self.execute()
+        response = self.client.get(reverse("analysis-job-pdf", args=[job_extreme.pk]),
+                                   {"device_run": self.runs[0].device_run_id})
+        self.assertEqual(response.status_code, 200)
+        reader = PdfReader(BytesIO(b"".join(response.streaming_content)))
+        response.close()
+        self.assertEqual(sum(len(page.images) for page in reader.pages), 1)

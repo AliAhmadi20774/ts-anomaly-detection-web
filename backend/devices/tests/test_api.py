@@ -5,6 +5,7 @@ from django.contrib.auth.models import Permission
 from django.urls import reverse
 from rest_framework.test import APIClient, APITestCase
 
+from algorithms.models import TestSection
 from devices.models import DeviceType, SignalDefinition, TestDefinition
 
 
@@ -101,6 +102,17 @@ class DefinitionApiTests(APITestCase):
                 response = self.client.post(reverse(route), payload, format="json")
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(field, response.data)
+
+    def test_sample_rate_change_is_blocked_when_test_has_sections(self) -> None:
+        TestSection.objects.create(test=self.test, name="Start", position=0, start_sample=0, end_sample=50)
+        url = reverse("test-definition-detail", args=[self.test.pk])
+        response = self.client.patch(url, {"sample_rate_hz": 500, "name": "Do not save"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("sample_rate_hz", response.data)
+        self.test.refresh_from_db()
+        self.assertEqual((self.test.sample_rate_hz, self.test.name), (1000, "test1"))
+        self.assertEqual(self.client.patch(url, {"sample_rate_hz": 1000, "name": "Renamed"}, format="json").status_code, 200)
+        self.assertEqual(self.client.patch(url, {"name": "Renamed again"}, format="json").status_code, 200)
 
     def test_invalid_sample_rates_return_field_errors(self) -> None:
         url = reverse("test-definition-detail", args=[self.test.id])

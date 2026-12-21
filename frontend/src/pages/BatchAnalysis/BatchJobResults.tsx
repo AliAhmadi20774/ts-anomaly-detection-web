@@ -18,7 +18,8 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
   const [job, setJob] = useState<AnalysisJob>();
   const [error, setError] = useState<string>();
   const [retry, setRetry] = useState(0);
-  const [tick, setTick] = useState(0);
+  const [activeTab, setActiveTab] = useState('report');
+  const [itemsRetry, setItemsRetry] = useState(0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [decision, setDecision] = useState<BatchDecisionFilter>('needs_review');
@@ -26,6 +27,12 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
   const [loading, setLoading] = useState(false);
   const [itemsError, setItemsError] = useState<string>();
   const [expanded, setExpanded] = useState<Key[]>([]);
+  const activeJob = job?.id === id ? job : undefined;
+  const jobRunning = !!activeJob && isBatchActive(activeJob);
+  const sectionsVisible = canViewItems && activeTab === 'sections';
+  const sectionRevision = activeJob && `${activeJob.status}:${activeJob.completed_count}`;
+  // Load the report before progress is known, without invalidating it as active progress arrives.
+  const reportRevision = `${refresh}:${!activeJob || jobRunning ? 'active' : activeJob.status}`;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -37,7 +44,6 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
         setJob(result);
         setError(undefined);
         onUpdate(result);
-        setTick((value) => value + 1);
         if (isBatchActive(result)) timer = setTimeout(poll, 2000);
       } catch (failure) {
         if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not load batch analysis.');
@@ -48,8 +54,8 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
   }, [id, refresh, retry, onUpdate]);
 
   useEffect(() => {
+    if (!sectionsVisible) return;
     const controller = new AbortController();
-    if (!canViewItems) return () => controller.abort();
     setLoading(true);
     setItemsError(undefined);
     analysisJobs.items(id, page, search, decision, controller.signal).then((result) => {
@@ -58,7 +64,7 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
       if (!controller.signal.aborted) setItemsError(failure instanceof Error ? failure.message : 'Could not load batch results.');
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [id, page, search, decision, tick, canViewItems]);
+  }, [id, page, search, decision, sectionsVisible, sectionRevision, refresh, itemsRetry]);
 
   const resultTag = (item: PlannedAnalysisTask) => {
     if (item.decision === 'anomaly') return <Tag color="error">Anomaly</Tag>;
@@ -82,9 +88,9 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
       {(job.status === 'failed' || job.status === 'interrupted') && <Alert type="warning" showIcon title="Execution stopped. Review the saved results before running again." />}
       {job.status === 'completed' && job.total_count === 0 && <Alert type="info" title="No tests were available for analysis." />}
     </>}
-    {canViewItems && <Tabs items={[
+    {canViewItems && <Tabs activeKey={activeTab} onChange={setActiveTab} items={[
       { key: 'report', label: 'Report', children: <BatchReport id={id} batchId={batchId} canViewReport={canViewReport}
-        revision={`${refresh}:${job?.completed_count}:${job?.status}`} /> },
+        visible={activeTab === 'report'} jobRunning={jobRunning} revision={reportRevision} /> },
       { key: 'sections', label: 'Sections', children: <>
       <div className="batch-analysis-filters">
         <Input aria-label="Search analysis serials" placeholder="Find a serial" allowClear value={search}
@@ -93,7 +99,7 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
           options={[{ value: 'needs_review', label: 'Needs review' }, { value: 'anomaly', label: 'Anomalies only' }, { value: 'unassessed', label: 'Not assessed' }]}
           onChange={(value) => { setDecision(value); setPage(1); setExpanded([]); }} />
       </div>
-      {itemsError && <Alert type="error" showIcon title={itemsError} action={<Button size="small" onClick={() => setTick((value) => value + 1)}>Retry</Button>} />}
+      {itemsError && <Alert type="error" showIcon title={itemsError} action={<Button size="small" onClick={() => setItemsRetry((value) => value + 1)}>Retry</Button>} />}
       <Table<PlannedAnalysisTask> rowKey="id" size="small" dataSource={items?.results ?? []} loading={loading}
         scroll={{ x: 790 }} locale={{ emptyText: 'No matching results' }}
         pagination={{ current: page, pageSize: 20, total: items?.count ?? 0, showSizeChanger: false, hideOnSinglePage: true,
@@ -101,7 +107,8 @@ export default function BatchJobResults({ id, batchId, refresh, canViewItems, ca
         expandable={canViewAnalysis ? {
           expandedRowKeys: expanded, onExpandedRowsChange: (keys) => setExpanded([...keys].slice(-1)),
           rowExpandable: (item) => Boolean(item.analysis_id) && item.status !== 'running',
-          expandedRowRender: (item) => <AnalysisResults id={item.analysis_id!} canViewWindows={canViewWindows} />,
+          expandedRowRender: (item) => item.analysis_id
+            ? <AnalysisResults id={item.analysis_id} canViewWindows={canViewWindows} /> : null,
         } : undefined}
         columns={[
           { title: 'Serial', dataIndex: 'serial_number', render: (value, item) => <Link to={`/serial-batches/${batchId}/serials/${item.device_run}`}>{value}</Link> },

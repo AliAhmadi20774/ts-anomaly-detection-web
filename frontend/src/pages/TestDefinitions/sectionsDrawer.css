@@ -1,0 +1,78 @@
+.test-section-list {
+  container-type: inline-size;
+}
+
+.test-section-list .test-section-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "reorder details actions";
+  align-items: center;
+  gap: 8px;
+  padding-block: 12px;
+}
+
+.test-section-reorder {
+  grid-area: reorder;
+}
+
+.test-section-details {
+  grid-area: details;
+  min-width: 0;
+}
+
+.test-section-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  row-gap: 4px;
+}
+
+.test-section-heading .test-section-name {
+  max-width: 100%;
+  min-height: 24px;
+  height: auto;
+  padding-inline: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  font-weight: 600;
+}
+
+.test-section-heading .test-section-name[aria-pressed="true"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.test-section-heading .test-section-count {
+  margin-inline-end: 0;
+}
+
+.test-section-metadata {
+  display: block;
+  margin-block-start: 4px;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.test-section-actions {
+  grid-area: actions;
+  display: flex;
+  justify-content: flex-end;
+}
+
+@container (max-width: 460px) {
+  .test-section-list .test-section-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "details details"
+      "reorder actions";
+  }
+
+  .test-section-reorder:empty,
+  .test-section-actions:empty {
+    display: none;
+  }
+}

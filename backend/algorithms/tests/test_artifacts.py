@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,9 +9,9 @@ from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connections, transaction
 from django.db.models.deletion import ProtectedError
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 
 from algorithms.services.artifacts import register_weights
 from algorithms.models import Algorithm, ModelArtifact, ModelVersion
@@ -157,6 +158,31 @@ class ModelArtifactTests(TestCase):
         self.assertEqual(Path(artifact.file.path), files[0])
         self.assertEqual(ModelArtifact.objects.count(), 1)
 
+    def test_unreferenced_orphan_file_is_replaced_when_retried_with_different_bytes(self):
+        with self.assertRaises(RuntimeError):
+            with transaction.atomic():
+                self.register(content=b"stale bytes")
+                raise RuntimeError("transaction failed")
+        self.version.refresh_from_db()
+        self.assertIsNone(self.version.weights_id)
+        updated = b"replacement checkpoint bytes"
+        artifact = self.register(content=updated)
+        self.version.refresh_from_db()
+        self.assertEqual(self.version.weights_id, artifact.pk)
+        with artifact.file.open("rb") as stored:
+            self.assertEqual(stored.read(), updated)
+
+    def test_database_failure_leaves_no_orphan_file_and_allows_retry(self):
+        with patch.object(ModelVersion, "save", side_effect=IntegrityError("db failure")):
+            with self.assertRaises(IntegrityError):
+                self.register()
+        self.assertFalse(ModelArtifact.objects.exists())
+        self.assertFalse(list(self.root.rglob("*.bin")))
+        self.version.refresh_from_db()
+        self.assertIsNone(self.version.weights_id)
+        artifact = self.register(content=b"fresh checkpoint")
+        self.assertEqual(artifact.size_bytes, len(b"fresh checkpoint"))
+
     def test_referenced_artifact_is_protected_from_deletion(self):
         artifact = self.register()
         with self.assertRaises(ProtectedError):
@@ -187,3 +213,57 @@ class ModelArtifactTests(TestCase):
         self.assertNotIn("SHA256", output.getvalue())
         with self.assertRaises(CommandError):
             call_command("register_model_weights", str(self.version.pk), str(self.root / "missing"))
+
+
+class ModelArtifactCleanupTests(TransactionTestCase):
+    def test_failed_commit_cleanup_preserves_weights_registered_by_retry(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(override_settings(MEDIA_ROOT=root))
+        algorithm, _ = Algorithm.objects.get_or_create(key="lstm_ae", defaults={"name": "LSTM AE"})
+        version = ModelVersion.objects.create(
+            algorithm=algorithm, version=1, input_spec={"features": ["signal1"]},
+        )
+        destination = "lstm_ae/v1/weights.bin"
+        first_bytes = b"failed checkpoint"
+        retry_bytes = b"retry checkpoint"
+        db = connections["default"]
+        commit = db.commit
+        rollback = db.rollback
+        failed = False
+
+        def fail_first_commit():
+            nonlocal failed
+            if failed:
+                return commit()
+            failed = True
+            self.assertEqual((root / destination).read_bytes(), first_bytes)
+            raise IntegrityError("commit failed after writing weights")
+
+        def retry():
+            try:
+                with connections["default"].cursor() as cursor:
+                    cursor.execute("SET lock_timeout = '5s'")
+                return register_weights(version.pk, ContentFile(retry_bytes))
+            finally:
+                connections["default"].close()
+
+        winner = None
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            def rollback_then_retry():
+                nonlocal winner
+                rollback()
+                # Commit the retry before the losing registrar resumes cleanup.
+                if winner is None:
+                    winner = executor.submit(retry).result(timeout=10)
+
+            with patch.object(db, "commit", side_effect=fail_first_commit), patch.object(
+                db, "rollback", side_effect=rollback_then_retry,
+            ), self.assertRaisesMessage(IntegrityError, "commit failed after writing weights"):
+                register_weights(version.pk, ContentFile(first_bytes))
+
+        self.assertIsNotNone(winner)
+        version.refresh_from_db()
+        self.assertEqual(version.weights_id, winner.pk)
+        self.assertEqual(version.weights.file.name, destination)
+        self.assertTrue((root / destination).is_file(), "Cleanup deleted the retry's registered weights")
+        self.assertEqual((root / destination).read_bytes(), retry_bytes)

@@ -4,7 +4,7 @@ import { PageContainer, ProTable } from '@ant-design/pro-components';
 import { useModel } from '@umijs/max';
 import { Alert, App, Button, Popconfirm, Space, Tag } from 'antd';
 import { useRef, useState } from 'react';
-import { FilterSearch, FilterSelect, ListFilters, listPagination, listTableDefaults } from '@/components/ListFilters';
+import { FilterSearch, FilterSelect, ListFilters, listPagination, listTableDefaults, reloadAfterListDelete } from '@/components/ListFilters';
 import { type UserRecord, users } from '@/services/users';
 import { formatTehranDateTime } from '@/utils/dateTime';
 import ResetPasswordModal from './ResetPasswordModal';
@@ -38,7 +38,7 @@ export default function UsersPage() {
     try {
       await users.remove(record.id);
       message.success('User deleted.');
-      void actionRef.current?.reload();
+      reloadAfterListDelete(actionRef.current);
     } catch (error) {
       message.error(error instanceof Error ? error.message : 'Delete failed.');
     }

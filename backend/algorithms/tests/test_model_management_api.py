@@ -1,11 +1,13 @@
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import torch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import DatabaseError
 from django.test import override_settings
 from django.urls import reverse
 from rest_framework.test import APITransactionTestCase
@@ -189,3 +191,17 @@ class ModelManagementApiTests(APITransactionTestCase):
     def test_models_requires_authentication(self):
         self.client.force_authenticate(user=None)
         self.assertEqual(self.client.get(self.url).status_code, 403)
+
+    def test_failed_database_write_during_upload_leaves_no_orphan_and_allows_retry_with_new_weights(self):
+        version = self.create(version=7).data["id"]
+        with patch.object(ModelVersion, "save", side_effect=DatabaseError("db unavailable")):
+            with self.assertRaises(DatabaseError):
+                self.upload(version, self.weights())
+        self.assertFalse(ModelArtifact.objects.exists())
+        self.assertEqual(list(self.media_root.rglob("*.bin")), [])
+        self.assertIsNone(ModelVersion.objects.get(pk=version).weights_id)
+
+        retry = self.upload(version, self.weights())
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertEqual(retry.data["status"], "ready")
+        self.assertEqual(ModelArtifact.objects.count(), 1)

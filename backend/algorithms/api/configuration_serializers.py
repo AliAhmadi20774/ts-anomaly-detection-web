@@ -94,6 +94,22 @@ class TestSectionSerializer(serializers.ModelSerializer):
         return instance
 
 
+class TestSectionScopeSerializer(serializers.Serializer):
+    test = serializers.UUIDField()
+
+
+class TestSectionReorderSerializer(TestSectionScopeSerializer):
+    previous_order = serializers.ListField(child=serializers.UUIDField())
+    section_ids = serializers.ListField(child=serializers.UUIDField())
+
+    def validate(self, attrs):
+        previous = attrs["previous_order"]
+        requested = attrs["section_ids"]
+        if len(set(requested)) != len(requested) or len(set(previous)) != len(previous) or set(previous) != set(requested):
+            raise serializers.ValidationError({"section_ids": "Provide the same section IDs exactly once in both lists."})
+        return attrs
+
+
 class SignalBindingSerializer(serializers.ModelSerializer):
     signal = serializers.PrimaryKeyRelatedField(queryset=SignalDefinition.objects.all())
     signal_name = serializers.CharField(source="signal.name", read_only=True)

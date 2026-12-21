@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test('expands the section preview and preserves its view on exit', async ({ page }) => {
   await page.route('**/backend/api/**', async (route) => {
-    const path = new URL(route.request().url()).pathname;
+    const { pathname: path, searchParams } = new URL(route.request().url());
     const respond = (data: unknown) => route.fulfill({ status: 200, json: data });
     const list = (results: unknown[]) => respond({ count: results.length, next: null, previous: null, results });
     if (path.endsWith('/auth/me/')) return respond({ id: 1, username: 'tester', is_superuser: true, permissions: [] });
@@ -10,15 +10,15 @@ test('expands the section preview and preserves its view on exit', async ({ page
     if (path.endsWith('/test-definitions/')) return list([{
       id: 'load', name: 'Pump Load Cycle', device_type: 'pump', device_type_name: 'Demo Pump Station', sample_rate_hz: 1000,
     }]);
-    if (path.endsWith('/test-sections/')) return list([{
-      id: 'prime', name: 'Start and prime', start_sample: 0, end_sample: 2048, position: 0, configuration_count: 0,
+    if (path.endsWith('/test-sections/reorder/') && searchParams.get('test') === 'load') return respond([{
+      id: 'prime', test: 'load', name: 'Start and prime', start_sample: 0, end_sample: 2048, position: 0, configuration_count: 0,
     }]);
     if (path.endsWith('/test-runs/')) return list([{ id: 'run', device_serial_number: 'PUMP-LOT-073', sample_rate_hz: 1000 }]);
     if (path.endsWith('/test-runs/run/signals/')) return respond([
       { id: 'current', name: 'current_a', sample_count: 6144 }, { id: 'speed', name: 'speed_rpm', sample_count: 6144 },
     ]);
-    if (path.endsWith('/signals/current/')) return respond({ id: 'current', name: 'current_a', samples: Array.from({ length: 6144 }, (_, index) => index / 1000) });
-    if (path.endsWith('/signals/speed/')) return respond({ id: 'speed', name: 'speed_rpm', samples: Array.from({ length: 6144 }, (_, index) => index / 2) });
+    if (path.endsWith('/test-runs/run/signals/current/')) return respond({ id: 'current', name: 'current_a', samples: Array.from({ length: 6144 }, (_, index) => index / 1000) });
+    if (path.endsWith('/test-runs/run/signals/speed/')) return respond({ id: 'speed', name: 'speed_rpm', samples: Array.from({ length: 6144 }, (_, index) => index / 2) });
     return route.fulfill({ status: 404, json: {} });
   });
 

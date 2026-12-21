@@ -242,3 +242,29 @@ class UserManagementApiTests(APITestCase):
         MeasurementBatch.objects.create(recorded_by=self.non_superuser)
         protected_delete = self.client.delete(reverse("user-detail", args=[self.non_superuser.id]))
         self.assertEqual(protected_delete.status_code, 409)
+
+    def test_updating_own_password_via_user_endpoint_preserves_admin_session(self) -> None:
+        admin = get_user_model().objects.create_superuser(
+            username="008", password="Admin-Old-Password-901!",
+        )
+        session_client = APIClient(enforce_csrf_checks=True)
+        csrf = session_client.get(reverse("auth-csrf")).data["csrfToken"]
+        login_res = session_client.post(
+            reverse("auth-login"),
+            {"username": "008", "password": "Admin-Old-Password-901!"},
+            format="json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(login_res.status_code, 200)
+
+        patch_res = session_client.patch(
+            reverse("user-detail", args=[admin.pk]),
+            {"password": "Admin-New-Password-902!"},
+            format="json",
+            HTTP_X_CSRFTOKEN=session_client.cookies["csrftoken"].value,
+        )
+        self.assertEqual(patch_res.status_code, 200)
+        self.assertEqual(session_client.get(reverse("auth-me")).status_code, 200)
+        self.assertEqual(session_client.get(reverse("user-list")).status_code, 200)
+        admin.refresh_from_db()
+        self.assertTrue(admin.check_password("Admin-New-Password-902!"))

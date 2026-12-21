@@ -1,18 +1,19 @@
 from django.db import transaction
+from django.db.models import F
 from django.db.models.deletion import ProtectedError
 from django.db.models.functions import Lower
-from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from django_filters import rest_framework as filters
 from rest_framework.exceptions import APIException
 from rest_framework.filters import SearchFilter
+from rest_framework.generics import get_object_or_404
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from devices.models import DeviceType, MeasurementBatch, SignalDefinition, SignalTrace, TestDefinition, TestRun
-from devices.permissions import ModelPermissions
+from devices.permissions import ModelPermissions, TestRunPermissions
 from devices.serializers import (
     DeviceTypeSerializer,
     SignalDefinitionSerializer,
@@ -123,6 +124,7 @@ class TestRunFilter(filters.FilterSet):
 class TestRunViewSet(ProtectedModelViewSet):
     queryset = TestRun.objects.select_related("test", "device_run__batch", "device_run__device_type")
     serializer_class = TestRunSerializer
+    permission_classes = [TestRunPermissions]
     filterset_class = TestRunFilter
     search_fields = ["device_run__serial_number", "test__name", "device_run__device_type__name"]
 
@@ -131,7 +133,7 @@ class TestRunViewSet(ProtectedModelViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        return queryset.defer("flat_result_data") if self.action == "list" else queryset
+        return queryset.defer("flat_result_data") if self.action in {"list", "signals", "signal_samples"} else queryset
 
     def perform_create(self, serializer) -> None:
         serializer.save(recorded_by=self.request.user)
@@ -142,17 +144,19 @@ class TestRunViewSet(ProtectedModelViewSet):
             batch = device_run.batch
             super().perform_destroy(instance)
             if not device_run.test_runs.exists():
-                device_run.delete()
+                super().perform_destroy(device_run)
             if not batch.devices.exists():
-                batch.delete()
+                super().perform_destroy(batch)
 
     @action(detail=True, methods=["get"])
     def signals(self, request, pk=None) -> Response:
         run = self.get_object()
-        traces = SignalTrace.objects.filter(test_run=run).select_related("signal_definition")
+        traces = SignalTrace.objects.filter(test_run=run).annotate(sample_count=F("samples__len")).values_list(
+            "pk", "signal_definition__name", "sample_count",
+        )
         return Response([
-            {"id": str(trace.pk), "name": trace.signal_definition.name, "sample_count": len(trace.samples)}
-            for trace in traces
+            {"id": str(trace_id), "name": name, "sample_count": sample_count}
+            for trace_id, name, sample_count in traces
         ])
 
     @action(detail=True, methods=["get"], url_path=r"signals/(?P<signal_id>[^/.]+)")

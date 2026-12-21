@@ -65,6 +65,11 @@ class ConfigurationApiTests(APITestCase):
             "inputs": [{"feature_name": "measurement", "signal": str(self.signal.pk)}], **extra,
         }, format="json")
 
+    def reorder_sections(self, previous, requested):
+        return self.client.patch(reverse("test-section-list") + "reorder/", {
+            "test": str(self.test.pk), "previous_order": previous, "section_ids": requested,
+        }, format="json")
+
     def test_sections_can_be_managed_without_a_model_and_filtered_by_test(self):
         self.assertEqual(self.add_section(end_sample=0).status_code, 400)
         first = self.add_section()
@@ -80,6 +85,56 @@ class ConfigurationApiTests(APITestCase):
         url = reverse("test-section-detail", args=[first.data["id"]])
         self.assertEqual(self.client.patch(url, {"test": str(self.other.pk)}, format="json").status_code, 400)
         self.assertEqual(self.client.delete(url).status_code, 204)
+
+    def test_reorder_persists_dense_positions_without_touching_other_tests(self):
+        first = self.add_section(position=0).data["id"]
+        second = self.add_section(name="Release", start_sample=9, end_sample=12, position=4).data["id"]
+        other = self.add_section(test=str(self.other.pk), position=7).data["id"]
+
+        response = self.reorder_sections([first, second], [second, first])
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual([(row["id"], row["position"]) for row in response.data], [(second, 0), (first, 1)])
+        rows = self.client.get(reverse("test-section-list"), {"test": str(self.test.pk)}).data["results"]
+        self.assertEqual([(row["id"], row["position"], row["start_sample"]) for row in rows],
+                         [(second, 0, 9), (first, 1, 0)])
+        self.assertEqual(TestSection.objects.get(pk=other).position, 7)
+
+    def test_order_snapshot_returns_full_order_for_one_test(self):
+        first = self.add_section().data["id"]
+        second = self.add_section(name="Release", start_sample=9, end_sample=12).data["id"]
+        self.add_section(test=str(self.other.pk))
+        response = self.client.get(reverse("test-section-list") + "reorder/", {
+            "test": str(self.test.pk), "page_size": 1,
+        })
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual([row["id"] for row in response.data], [first, second])
+
+    def test_reorder_requires_read_permission_as_well_as_change_permission(self):
+        section_id = self.add_section().data["id"]
+        user = get_user_model().objects.create_user(username="section-change-only")
+        user.user_permissions.add(*Permission.objects.filter(codename__in=("change_testsection", "view_testdefinition")))
+        self.client.force_authenticate(user)
+        self.assertEqual(self.reorder_sections([section_id], [section_id]).status_code, 403)
+
+    def test_reorder_rejects_stale_incomplete_or_foreign_order_without_writing(self):
+        first = self.add_section().data["id"]
+        second = self.add_section(name="Release", start_sample=9, end_sample=12).data["id"]
+        third = self.add_section(name="Idle", start_sample=12, end_sample=14).data["id"]
+        other = self.add_section(test=str(self.other.pk)).data["id"]
+        original = [first, second, third]
+        for previous, requested, expected in (
+            ([second, first, third], [third, first, second], 409),
+            ([first, second], [second, first], 409),
+            ([first, other, third], [other, first, third], 409),
+            (original, [second, second, third], 400),
+            (original, [first, "not-a-uuid", third], 400),
+        ):
+            with self.subTest(previous=previous, requested=requested):
+                result = self.reorder_sections(previous, requested)
+                self.assertEqual(result.status_code, expected, result.data)
+                rows = TestSection.objects.filter(test=self.test).order_by("position")
+                self.assertEqual([str(row.pk) for row in rows], original)
 
     def test_model_configuration_validates_checkpoint_inputs_windows_and_updates(self):
         model = self.create_model()
@@ -124,6 +179,7 @@ class ConfigurationApiTests(APITestCase):
         section_url = reverse("test-section-detail", args=[section_id])
         config_url = reverse("section-configuration-detail", args=[config_id])
         self.assertEqual(self.client.patch(section_url, {"name": "Blocked"}, format="json").status_code, 409)
+        self.assertEqual(self.reorder_sections([section_id], [section_id]).status_code, 409)
         self.assertEqual(self.add_section(test=str(self.other.pk)).status_code, 201)
         job.status = AnalysisJob.Status.RUNNING
         job.save(update_fields=["status"])
@@ -134,12 +190,13 @@ class ConfigurationApiTests(APITestCase):
         self.assertEqual(self.client.delete(config_url).status_code, 409)
 
     def test_section_read_permission_does_not_grant_writes_or_model_access(self):
-        self.add_section()
+        section_id = self.add_section().data["id"]
         user = get_user_model().objects.create_user(username="section-reader")
         user.user_permissions.add(*Permission.objects.filter(codename__in=("view_testsection", "view_testdefinition")))
         self.client.force_authenticate(user)
         self.assertEqual(self.client.get(reverse("test-section-list")).status_code, 200)
         self.assertEqual(self.add_section(name="Denied").status_code, 403)
+        self.assertEqual(self.reorder_sections([section_id], [section_id]).status_code, 403)
         self.assertEqual(self.client.get(reverse("section-configuration-list")).status_code, 403)
         self.assertEqual(self.client.get(reverse("model-version-list")).status_code, 403)
         self.assertEqual(TestSection.objects.count(), 1)

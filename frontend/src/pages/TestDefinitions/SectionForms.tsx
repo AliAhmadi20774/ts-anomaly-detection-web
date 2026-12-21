@@ -26,9 +26,8 @@ export function SectionForm({ test, section, onSaved, onClose }: {
     setSaving(true);
     setError(undefined);
     try {
-      const { position, ...bounds } = values;
-      const fields = { ...bounds, position: position ?? section?.position };
-      onSaved(await sections.save(test.id, fields, section?.id));
+      const { name, start_sample, end_sample } = values;
+      onSaved(await sections.save(test.id, { name, start_sample, end_sample }, section?.id));
     }
     catch (failure) { setError(errorText(failure)); }
     finally { setSaving(false); }
@@ -51,9 +50,6 @@ export function SectionForm({ test, section, onSaved, onClose }: {
           }),
         ]}><InputNumber min={1} max={Number.MAX_SAFE_INTEGER} precision={0} style={{ width: '100%' }} /></Form.Item></Col>
       </Row>
-      <Form.Item name="position" label="Position (starts at 0)" extra={!section && 'Leave blank to append a new section.'}>
-        <InputNumber min={0} precision={0} />
-      </Form.Item>
       {typeof start === 'number' && typeof end === 'number' && end > start && <Typography.Text type="secondary">
         Duration at {test.sample_rate_hz} Hz: {Number(((end - start) / test.sample_rate_hz).toPrecision(6))} s
       </Typography.Text>}

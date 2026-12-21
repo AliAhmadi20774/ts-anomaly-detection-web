@@ -4,7 +4,7 @@ import { ModalForm, PageContainer, ProFormSelect, ProFormDigit, ProFormText, Pro
 import { Link, useModel } from '@umijs/max';
 import { Alert, App, Button, Dropdown, Space } from 'antd';
 import { useEffect, useRef, useState } from 'react';
-import { FilterSearch, FilterSelect, ListFilters, listPagination, listTableDefaults } from '@/components/ListFilters';
+import { FilterSearch, FilterSelect, ListFilters, listPagination, listTableDefaults, reloadAfterListDelete } from '@/components/ListFilters';
 import { hasPermission } from '@/services/auth';
 import { type DeviceType, type TestDefinition, type TestDefinitionInput, deviceOptions, testDefinitions } from '@/services/definitions';
 import { listAll } from '@/services/sectionConfiguration';
@@ -45,7 +45,7 @@ export default function TestDefinitionsPage() {
     try {
       await testDefinitions.remove(record.id);
       message.success('Test definition deleted.');
-      void actionRef.current?.reload();
+      reloadAfterListDelete(actionRef.current);
     } catch (error) {
       message.error(error instanceof Error ? error.message : 'Delete failed.');
     }
@@ -159,7 +159,7 @@ export default function TestDefinitionsPage() {
           ]}
         />
       </ModalForm>}
-      {sectionTest && <SectionsDrawer test={sectionTest} user={user} onClose={() => setSectionTest(undefined)} />}
+      {sectionTest && <SectionsDrawer key={sectionTest.id} test={sectionTest} user={user} onClose={() => setSectionTest(undefined)} />}
     </PageContainer>
   );
 }

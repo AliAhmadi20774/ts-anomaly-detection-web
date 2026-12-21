@@ -4,7 +4,7 @@ import { ModalForm, PageContainer, ProFormSelect, ProFormText, ProTable } from '
 import { useModel, useSearchParams } from '@umijs/max';
 import { Alert, App, Button, Dropdown, Space, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
-import { FilterSearch, FilterSelect, ListFilters, listPagination, listTableDefaults } from '@/components/ListFilters';
+import { FilterSearch, FilterSelect, ListFilters, listPagination, listTableDefaults, reloadAfterListDelete } from '@/components/ListFilters';
 import { hasPermission } from '@/services/auth';
 import { type DeviceType, type SignalDefinition, type SignalDefinitionInput, type TestDefinition, signalDefinitions, testOptions } from '@/services/definitions';
 import { listAll } from '@/services/sectionConfiguration';
@@ -74,7 +74,7 @@ export default function SignalDefinitionsPage() {
     try {
       await signalDefinitions.remove(record.id);
       message.success('Signal definition deleted.');
-      void actionRef.current?.reload();
+      reloadAfterListDelete(actionRef.current);
     } catch (error) {
       message.error(error instanceof Error ? error.message : 'Delete failed.');
     }

@@ -14,6 +14,7 @@ describe('Django permissions', () => {
       canViewTestDefinitions: true, canViewSignalDefinitions: false,
       canViewSerialBatches: false,
       canViewAnalysisJobs: false,
+      canViewModels: false,
       canViewUsers: false,
       canPreviewDat: false,
     });
@@ -34,6 +35,14 @@ describe('Django permissions', () => {
       ...user, permissions: ['devices.view_measurementbatch'],
     } });
     expect(permissions.canViewSerialBatches).toBe(true);
+    expect(permissions.canViewTestDefinitions).toBe(false);
+  });
+
+  it('grants model catalog access independently of definition access', () => {
+    const permissions = access({ currentUser: {
+      ...user, permissions: ['algorithms.view_modelversion'],
+    } });
+    expect(permissions.canViewModels).toBe(true);
     expect(permissions.canViewTestDefinitions).toBe(false);
   });
 });

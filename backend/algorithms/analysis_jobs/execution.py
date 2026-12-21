@@ -7,17 +7,18 @@ from dataclasses import dataclass, replace
 from itertools import chain, islice
 import logging
 from queue import Empty, SimpleQueue
+from threading import Event
 from typing import Literal
 from uuid import UUID
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import close_old_connections, connections, transaction
 
-from algorithms.models import AnalysisRun, AnalysisJobTask, SectionModelConfig, SectionModelInput
+from algorithms.models import AnalysisJob, AnalysisRun, AnalysisJobTask, SectionModelConfig, SectionModelInput
 from algorithms.preprocessing.windowing import SampleWindow
 from algorithms.services.inference import (
-    AnalysisResult, PreparedSection, begin_analysis, load_reconstruction_model, predict_windows,
-    save_analysis_failure, save_analysis_result,
+    AnalysisLeaseLostError, AnalysisResult, PreparedSection, begin_analysis, load_reconstruction_model,
+    predict_windows, save_analysis_failure, save_analysis_result,
 )
 from algorithms.services.model_cache import ModelCache, model_cache as shared_model_cache
 from algorithms.services.signal_data import SignalData
@@ -160,11 +161,18 @@ class _SectionTask:
             self.item, analysis_run_id=self.analysis.pk, status="failed", error_message="Analysis execution failed.",
         ))
 
-    def finish(self, report, images: _ImageSelection):
+    def finish(self, report, images: _ImageSelection, cancel_event: Event | None = None):
+        if cancel_event is not None and cancel_event.is_set():
+            self.failed = True
+            return
         try:
             result = self.prepared.result()
             plot = self.prepared.plot if images.includes(result) else None
             save_analysis_result(self.analysis, result, plot)
+        except AnalysisLeaseLostError:
+            self.failed = True
+            if cancel_event is not None:
+                cancel_event.set()
         except Exception as error:
             self.fail(error, report)
         else:
@@ -178,19 +186,29 @@ class _WindowChunk:
     is_last: bool
 
 
-def _score_chunks(loaded, inference_params, chunks: list[_WindowChunk], images: _ImageSelection, report):
+def _score_chunks(
+    loaded, inference_params, chunks: list[_WindowChunk], images: _ImageSelection, report, cancel_event: Event,
+):
+    if cancel_event.is_set():
+        return
     windows = [window for chunk in chunks for window in chunk.windows]
     try:
         scores, reconstructions = predict_windows(
             loaded, windows, inference_params, reconstruct=images.enabled,
         )
     except Exception as error:
+        if cancel_event.is_set():
+            return
         if len(chunks) == 1:
             chunks[0].task.fail(error, report)
             return
     else:
+        if cancel_event.is_set():
+            return
         start = 0
         for chunk in chunks:
+            if cancel_event.is_set():
+                return
             end = start + len(chunk.windows)
             try:
                 chunk.task.prepared.record(
@@ -200,33 +218,50 @@ def _score_chunks(loaded, inference_params, chunks: list[_WindowChunk], images: 
                 chunk.task.fail(error, report)
             else:
                 if chunk.is_last:
-                    chunk.task.finish(report, images)
+                    chunk.task.finish(report, images, cancel_event)
             start = end
         return
 
     # Isolate failures before recording scores and release the failed call's traceback.
     for chunk in chunks:
-        _score_chunks(loaded, inference_params, [chunk], images, report)
+        if cancel_event.is_set():
+            return
+        _score_chunks(loaded, inference_params, [chunk], images, report, cancel_event)
 
 
-def _begin_task(index, item, report) -> _SectionTask | None:
+def _begin_task(index, item, report, cancel_event: Event) -> _SectionTask | None:
+    if cancel_event.is_set():
+        return None
     try:
-        if item.job_task_id is not None and not AnalysisJobTask.objects.filter(
-            pk=item.job_task_id, status="pending", job__status="running",
-        ).update(status="running"):
-            report(index, replace(item, status="failed", error_message="This batch task is no longer active."))
-            return None
+        if item.job_task_id is not None:
+            with transaction.atomic():
+                # Lock only the job in the join, before attempting to lock its task.
+                active = AnalysisJob.objects.select_for_update(of=("self",)).filter(
+                    items__pk=item.job_task_id, status="running",
+                ).exists()
+                started = active and AnalysisJobTask.objects.filter(
+                    pk=item.job_task_id, status="pending",
+                ).update(status="running")
+            if not started:
+                cancel_event.set()
+                return None
         analysis, prepared = begin_analysis(item.test_run_id, item.config_id, job_task_id=item.job_task_id)
         return _SectionTask(index, item, analysis, prepared)
+    except AnalysisLeaseLostError:
+        cancel_event.set()
     except (ValidationError, ObjectDoesNotExist):
-        report(index, replace(item, status="failed", error_message="The selected test or configuration is unavailable or invalid."))
+        if not cancel_event.is_set():
+            report(index, replace(item, status="failed", error_message="The selected test or configuration is unavailable or invalid."))
     except Exception:
         logger.exception("Batch analysis failed for test run %s and configuration %s.", item.test_run_id, item.config_id)
-        report(index, replace(item, status="failed", error_message="Analysis could not be started."))
+        if not cancel_event.is_set():
+            report(index, replace(item, status="failed", error_message="Analysis could not be started."))
     return None
 
 
-def _execute_group(group, model_cache: ModelCache, signal_data: SignalData, images: _ImageSelection, report):
+def _execute_group(
+    group, model_cache: ModelCache, signal_data: SignalData, images: _ImageSelection, report, cancel_event: Event,
+):
     """Fill model calls across serials, retaining at most one incomplete input group."""
     chunks: list[_WindowChunk] = []
     buffered_windows = 0
@@ -235,16 +270,19 @@ def _execute_group(group, model_cache: ModelCache, signal_data: SignalData, imag
 
     def flush():
         nonlocal buffered_windows
-        if chunks:
+        if chunks and not cancel_event.is_set():
             inference_params = chunks[0].task.prepared.config.inference_params
-            _score_chunks(buffered_model, inference_params, chunks, images, report)
-            chunks.clear()
-            buffered_windows = 0
+            _score_chunks(buffered_model, inference_params, chunks, images, report, cancel_event)
+        chunks.clear()
+        buffered_windows = 0
 
     try:
         close_old_connections()
         for index, item in group:
-            task = _begin_task(index, item, report)
+            if cancel_event.is_set():
+                chunks.clear()
+                return
+            task = _begin_task(index, item, report, cancel_event)
             if task is None:
                 continue
             prepared = task.prepared
@@ -263,10 +301,13 @@ def _execute_group(group, model_cache: ModelCache, signal_data: SignalData, imag
                     flush()
                     buffered_model, buffered_settings = loaded, settings
                 while not task.failed:
+                    if cancel_event.is_set():
+                        chunks.clear()
+                        return
                     capacity = config.batch_size - buffered_windows
                     section_windows = list(islice(windows, capacity))
                     if not section_windows:
-                        task.finish(report, images)
+                        task.finish(report, images, cancel_event)
                         break
                     is_last = len(section_windows) < capacity
                     chunks.append(_WindowChunk(task, section_windows, is_last))
@@ -275,8 +316,12 @@ def _execute_group(group, model_cache: ModelCache, signal_data: SignalData, imag
                         break
                     flush()
             except Exception as error:
-                task.fail(error, report)
-        flush()
+                if not cancel_event.is_set():
+                    task.fail(error, report)
+        if not cancel_event.is_set():
+            flush()
+        else:
+            chunks.clear()
     finally:
         connections.close_all()
 
@@ -319,8 +364,11 @@ def execute_analysis_plan(
     on_item_finished: Callable[[PlannedAnalysisTask], None] | None = None,
     generate_images: bool = False,
     generate_normal_images: bool = False,
+    cancel_event: Event | None = None,
 ) -> tuple[PlannedAnalysisTask, ...]:
     """Execute an already planned batch; persistence callbacks must succeed."""
+    external_cancel = cancel_event if cancel_event is not None else Event()
+    worker_stop = Event()
     groups = defaultdict(list)
     completed = 0
     for index, item in enumerate(items):
@@ -330,6 +378,12 @@ def execute_analysis_plan(
             completed += 1
     total = len(items)
 
+    def cancelled() -> bool:
+        if external_cancel.is_set():
+            worker_stop.set()
+            return True
+        return worker_stop.is_set()
+
     def progress():
         if on_progress is not None:
             try:
@@ -338,46 +392,63 @@ def execute_analysis_plan(
                 logger.exception("Batch analysis progress callback failed.")
 
     progress()
+    if cancelled():
+        return tuple(items)
     worker_count = min(max_workers, len(groups))
     if worker_count == 0:
         return tuple(items)
     images = _ImageSelection(anomalous=generate_images, normal=generate_normal_images)
     with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="batch-analysis") as executor:
-        loading = executor.submit(_load_signal_data, items)
-        while not wait([loading], timeout=5)[0]:
-            progress()  # Loading large batches must also keep the job lease alive.
-        signal_data = loading.result()
-        events = SimpleQueue()
-        jobs = iter(groups.values())
+        try:
+            loading = executor.submit(_load_signal_data, items)
+            while not wait([loading], timeout=5)[0]:
+                if cancelled():
+                    return tuple(items)
+                progress()  # Loading large batches must also keep the job lease alive.
+            if cancelled():
+                return tuple(items)
+            signal_data = loading.result()
+            events = SimpleQueue()
+            jobs = iter(groups.values())
 
-        def submit_group(group):
-            future = executor.submit(
-                _execute_group, group, model_cache, signal_data, images,
-                lambda index, item: events.put((index, item)),
-            )
-            future.add_done_callback(events.put)
+            def submit_group(group):
+                future = executor.submit(
+                    _execute_group, group, model_cache, signal_data, images,
+                    lambda index, item: events.put((index, item)), worker_stop,
+                )
+                future.add_done_callback(events.put)
 
-        for group in islice(jobs, worker_count):
-            submit_group(group)
-        active_groups = worker_count
-        while active_groups:
-            try:
-                event = events.get(timeout=5)
-            except Empty:
-                progress()  # Keep a durable job's lease alive during long inference.
-                continue
-            if isinstance(event, Future):
-                event.result()
-                group = next(jobs, None)
-                if group is None:
-                    active_groups -= 1
-                else:
-                    submit_group(group)
-                continue
-            index, item = event
-            items[index] = item
-            if on_item_finished is not None:
-                on_item_finished(item)
-            completed += 1
-            progress()
+            for group in islice(jobs, worker_count):
+                submit_group(group)
+            active_groups = worker_count
+            while active_groups and not cancelled():
+                try:
+                    event = events.get(timeout=5)
+                except Empty:
+                    progress()  # Keep a durable job's lease alive during long inference.
+                    continue
+                if cancelled():
+                    break
+                if isinstance(event, Future):
+                    event.result()
+                    if cancelled():
+                        break
+                    group = next(jobs, None)
+                    if group is None:
+                        active_groups -= 1
+                    else:
+                        submit_group(group)
+                    continue
+                if cancelled():
+                    break
+                index, item = event
+                items[index] = item
+                if on_item_finished is not None:
+                    on_item_finished(item)
+                completed += 1
+                progress()
+        finally:
+            if worker_stop.is_set() and cancel_event is not None:
+                cancel_event.set()
+            worker_stop.set()
     return tuple(items)

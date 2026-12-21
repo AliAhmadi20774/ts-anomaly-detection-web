@@ -5,7 +5,6 @@ export interface SectionFields {
   name: string;
   start_sample: number;
   end_sample: number;
-  position?: number;
 }
 
 export interface TestSection extends SectionFields {
@@ -56,6 +55,10 @@ export async function listAll<T>(path: string, filters: Record<string, string>, 
 
 export const sections = {
   list: (test: string, signal?: AbortSignal) => listAll<TestSection>('/test-sections/', { test }, signal),
+  orderSnapshot: (test: string, signal?: AbortSignal) =>
+    apiRequest<TestSection[]>('/test-sections/reorder/', { params: { test }, signal }),
+  reorder: (test: string, previous_order: string[], section_ids: string[]) =>
+    apiRequest<TestSection[]>('/test-sections/reorder/', { method: 'PATCH', data: { test, previous_order, section_ids } }),
   save: (test: string, data: SectionFields, id?: string) => id
     ? apiRequest<TestSection>(`/test-sections/${id}/`, { method: 'PATCH', data })
     : apiRequest<TestSection>('/test-sections/', { method: 'POST', data: { ...data, test } }),

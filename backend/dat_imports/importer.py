@@ -1,22 +1,41 @@
 """Import validated current-format DAT measurements into test runs."""
 
-from django.db import transaction
-from django.utils import timezone
-from django.utils.dateparse import parse_datetime
+import logging
+from functools import cached_property
+
+from django.db import DataError, IntegrityError, connection, transaction
 
 from dat_imports.preview import DatPreviewService
 from dat_imports.reader import DatReadError
+from dat_imports.validation import validate_contents
 from devices.models import DeviceRun, MeasurementBatch, SignalTrace, TestRun
+
+
+logger = logging.getLogger(__name__)
 
 
 class DatImportService:
     def __init__(self) -> None:
         self.preview_service = DatPreviewService()
 
+    @cached_property
+    def _deferred_file_foreign_keys(self) -> str:
+        tables = [model._meta.db_table for model in (MeasurementBatch, DeviceRun, TestRun, SignalTrace)]
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(c.conname)
+                FROM pg_catalog.pg_constraint AS c
+                JOIN pg_catalog.pg_namespace AS n ON n.oid = c.connamespace
+                WHERE c.contype = 'f' AND c.condeferred AND c.conrelid = ANY(%s::regclass[])
+            """, [tables])
+            return ", ".join(name for (name,) in cursor.fetchall())
+
+    @transaction.atomic
     def import_files(self, files: list, user, selected_device_type) -> dict:
+        # File savepoints allow recoverable errors; a request-level failure rolls back the batch.
         results = []
         batch = None
-        for uploaded_file in files:
+        for index, uploaded_file in enumerate(files, start=1):
             result = {"name": uploaded_file.name}
             try:
                 _, data = self.preview_service.reader.read(
@@ -24,14 +43,22 @@ class DatImportService:
                 )
                 mismatch = self.preview_service.device_type_error(data, selected_device_type)
                 if mismatch:
-                    raise ValueError(mismatch)
+                    raise DatReadError(mismatch)
+                validated_tests = validate_contents(data)
                 warnings = self.preview_service.check_definitions(data, selected_device_type)
                 if warnings:
                     result.update(status="skipped", test_runs=0, errors=warnings)
                 else:
-                    batch, run_ids = self._save_file(data, user, batch, selected_device_type)
-                    result.update(status="imported", test_runs=len(run_ids), run_ids=run_ids)
-            except (DatReadError, ValueError) as error:
+                    try:
+                        batch, run_ids = self._save_file(validated_tests, user, batch, selected_device_type)
+                    except (DataError, IntegrityError) as error:
+                        logger.warning("Database rejected DAT file %d (%s).", index, type(error).__name__)
+                        result.update(status="error", test_runs=0, errors=[
+                            "Could not save this file because its data violates a database constraint.",
+                        ])
+                    else:
+                        result.update(status="imported", test_runs=len(run_ids), run_ids=run_ids)
+            except DatReadError as error:
                 result.update(status="error", test_runs=0, errors=[str(error)])
             results.append(result)
 
@@ -66,29 +93,16 @@ class DatImportService:
         }
 
     @transaction.atomic
-    def _save_file(self, data: dict, user, batch: MeasurementBatch | None, selected_device_type) -> tuple[MeasurementBatch, list[str]]:
-        prepared = []
-        for device in data["devices"]:
-            for test in device["tests"]:
-                definitions = self.preview_service.definitions[(device["device_series"], test["name"])]
-                definition = next(item for item in definitions if item.device_type_id == selected_device_type.pk)
-                signal_definitions = {signal.name: signal for signal in definition.signals.all()}
-                signal_names = [signal["name"] for signal in test["signals"]]
-                if len(signal_names) != len(set(signal_names)):
-                    raise ValueError(f"{device['serial_number']} / {test['name']}: duplicate signal names.")
-                executed_at = parse_datetime(test["date_raw"] or "")
-                if executed_at is None or not timezone.is_aware(executed_at):
-                    raise ValueError(f"{device['serial_number']} / {test['name']}: use an ISO 8601 date with timezone.")
-                if len(test["operator_name"] or "") > 255:
-                    raise ValueError(f"{device['serial_number']} / {test['name']}: operator name is too long.")
-                prepared.append((device, test, definition, signal_definitions, executed_at))
-
+    def _save_file(self, validated_tests, user, batch: MeasurementBatch | None, selected_device_type) -> tuple[MeasurementBatch, list[str]]:
         if batch is None:
             batch = MeasurementBatch.objects.create(recorded_by=user)
 
         run_ids = []
         devices = {}
-        for device, test, definition, signal_definitions, executed_at in prepared:
+        for device, test, executed_at in validated_tests:
+            definitions = self.preview_service.definitions[(device["device_series"], test["name"])]
+            definition = next(item for item in definitions if item.device_type_id == selected_device_type.pk)
+            signal_definitions = {signal.name: signal for signal in definition.signals.all()}
             device_key = (definition.device_type_id, device["serial_number"])
             if device_key not in devices:
                 devices[device_key], _ = DeviceRun.objects.get_or_create(
@@ -112,4 +126,11 @@ class DatImportService:
                 for signal in test["signals"]
             ])
             run_ids.append(str(run.pk))
+
+        # A stale cached definition must fail in this savepoint, not at the batch commit.
+        # PostgreSQL only needs to validate the deferred foreign keys on tables written here.
+        if constraints := self._deferred_file_foreign_keys:
+            with connection.cursor() as cursor:
+                cursor.execute(f"SET CONSTRAINTS {constraints} IMMEDIATE")
+                cursor.execute(f"SET CONSTRAINTS {constraints} DEFERRED")
         return batch, run_ids

@@ -1,11 +1,14 @@
 from django.db import transaction
 from django.db.models import Count
 from django.shortcuts import get_object_or_404
-from rest_framework.exceptions import APIException
+from rest_framework.decorators import action
+from rest_framework.exceptions import APIException, PermissionDenied
+from rest_framework.response import Response
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
 from algorithms.api.configuration_serializers import (
-    ModelVersionOptionSerializer, SectionModelConfigSerializer, TestSectionSerializer,
+    ModelVersionOptionSerializer, SectionModelConfigSerializer, TestSectionReorderSerializer,
+    TestSectionScopeSerializer, TestSectionSerializer,
 )
 from algorithms.models import AnalysisJob, AnalysisJobTask, SectionModelConfig, TestSection
 from algorithms.services.model_versions import ready_model_versions
@@ -18,6 +21,11 @@ class ConfigurationInUse(APIException):
     status_code = 409
     default_detail = "An analysis for this test is queued or running. Try again after it finishes."
     default_code = "configuration_in_use"
+
+
+class SectionOrderChanged(APIException):
+    status_code = 409
+    default_detail = "The section list has changed. Reload the sections before reordering."
 
 
 def lock_test(test_id):
@@ -49,6 +57,45 @@ class TestSectionViewSet(ProtectedModelViewSet):
     serializer_class = TestSectionSerializer
     permission_classes = [SectionPermissions]
     filterset_fields = ["test"]
+
+    @action(detail=False, methods=["patch"])
+    @transaction.atomic
+    def reorder(self, request):
+        if not request.user.has_perm("algorithms.view_testsection"):
+            raise PermissionDenied()
+        payload = TestSectionReorderSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        test = lock_test(payload.validated_data["test"])
+        current = list(self.get_queryset().filter(test=test))
+        if [section.pk for section in current] != payload.validated_data["previous_order"]:
+            raise SectionOrderChanged()
+
+        by_id = {section.pk: section for section in current}
+        ordered = [by_id[pk] for pk in payload.validated_data["section_ids"]]
+        changed = [(section, position) for position, section in enumerate(ordered) if section.position != position]
+        if changed:
+            # Move changed rows to free temporary slots outside the final range;
+            # the database checks uniqueness even during a swap.
+            occupied = {section.position for section in current}
+            temporary = len(current)
+            for section, _ in changed:
+                while temporary in occupied:
+                    temporary += 1
+                section.position = temporary
+                temporary += 1
+            TestSection.objects.bulk_update([section for section, _ in changed], ["position"])
+            for section, position in changed:
+                section.position = position
+            TestSection.objects.bulk_update([section for section, _ in changed], ["position"])
+        return Response(self.get_serializer(ordered, many=True).data)
+
+    @reorder.mapping.get
+    def order_snapshot(self, request):
+        scope = TestSectionScopeSerializer(data=request.query_params)
+        scope.is_valid(raise_exception=True)
+        # A single query keeps rows from moving between pages mid-read.
+        sections = self.get_queryset().filter(test_id=scope.validated_data["test"])
+        return Response(self.get_serializer(sections, many=True).data)
 
     @transaction.atomic
     def perform_create(self, serializer):

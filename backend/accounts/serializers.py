@@ -1,4 +1,4 @@
-from django.contrib.auth import password_validation
+from django.contrib.auth import password_validation, update_session_auth_hash
 from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.db import transaction
 from rest_framework import serializers
@@ -130,4 +130,16 @@ class UserSerializer(serializers.ModelSerializer):
             if password is not None:
                 instance.set_password(password)
             instance.save()
-            return instance
+        request = self.context.get("request")
+        actor = getattr(request, "user", None)
+        if (
+            password is not None
+            and request is not None
+            and actor is not None
+            and actor.is_authenticated
+            and actor.pk == instance.pk
+        ):
+            django_request = getattr(request, "_request", request)
+            if hasattr(django_request, "session"):
+                update_session_auth_hash(django_request, instance)
+        return instance

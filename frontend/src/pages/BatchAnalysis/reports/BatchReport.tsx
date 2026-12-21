@@ -6,8 +6,8 @@ import { analysisJobs, type BatchDecisionFilter, type BatchReportSort, type Repo
 import SerialPdfButton from './SerialPdfButton';
 import ImageLinks from './ImageLinks';
 
-export default function BatchReport({ id, batchId, revision, canViewReport }: {
-  id: string; batchId: string; revision: string; canViewReport: boolean;
+export default function BatchReport({ id, batchId, revision, visible, jobRunning, canViewReport }: {
+  id: string; batchId: string; revision: string; visible: boolean; jobRunning: boolean; canViewReport: boolean;
 }) {
   const [data, setData] = useState<ReportSerials>();
   const [search, setSearch] = useState('');
@@ -16,10 +16,11 @@ export default function BatchReport({ id, batchId, revision, canViewReport }: {
   const [sort, setSort] = useState<BatchReportSort>('serial');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
-  const [retry, setRetry] = useState(0);
+  const [reload, setReload] = useState(0);
   const { initialState } = useModel('@@initialState');
   const { opened, markOpened } = useOpenedImages(initialState?.currentUser?.id, id);
   useEffect(() => {
+    if (!visible) return;
     const controller = new AbortController();
     setLoading(true);
     setError(undefined);
@@ -30,7 +31,7 @@ export default function BatchReport({ id, batchId, revision, canViewReport }: {
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, search ? 250 : 0);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [id, search, decision, test, sort, revision, retry]);
+  }, [id, search, decision, test, sort, revision, reload, visible]);
   const reportPath = (serial: string) => `/serial-batches/${batchId}/analysis/${id}/serials/${serial}`;
   return <section className="batch-report" aria-label="Batch report">
     <div className="batch-report-controls">
@@ -49,8 +50,9 @@ export default function BatchReport({ id, batchId, revision, canViewReport }: {
         { value: 'anomalous_sections', label: 'Most anomalous sections' },
         { value: 'severity', label: 'Most anomalous tests' },
       ]} onChange={setSort} />
+      {jobRunning && <Button loading={loading} onClick={() => setReload((value) => value + 1)}>Refresh report</Button>}
     </div>
-    {error && <Alert type="error" showIcon title={error} action={<Button onClick={() => setRetry((value) => value + 1)}>Retry</Button>} />}
+    {error && <Alert type="error" showIcon title={error} action={<Button onClick={() => setReload((value) => value + 1)}>Retry</Button>} />}
     <Table<ReportSerial> rowKey="id" size="small" dataSource={data?.results ?? []} loading={loading}
       scroll={{ x: 850 }} locale={{ emptyText: 'No rows match the current filters.' }}
       pagination={false} columns={[

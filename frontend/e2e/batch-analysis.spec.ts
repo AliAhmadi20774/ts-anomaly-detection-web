@@ -4,13 +4,14 @@ test.use({ actionTimeout: 15_000 });
 
 async function mockBatchApi(page: Page, options: {
   saved?: boolean; conflict?: boolean; permissions?: string[]; images?: boolean; imageCount?: number; paginateReview?: boolean;
-  rankedReport?: boolean;
+  rankedReport?: boolean; running?: boolean;
 } = {}) {
   const requests: string[] = [];
   const posts: unknown[] = [];
   let roles = options.permissions;
   let exists = Boolean(options.saved);
-  let complete = Boolean(options.saved);
+  let complete = Boolean(options.saved && !options.running);
+  let completedCount = 10;
   const tests = [{ id: 'test-one', name: 'Current test' }, { id: 'test-two', name: 'Other test' }, { id: 'test-three', name: 'Third test' }];
   let selectedTests = tests.map((test) => test.id);
   let release = () => {};
@@ -18,7 +19,7 @@ async function mockBatchApi(page: Page, options: {
   const job = () => ({ id: 'job-one', batch: 'batch',
     tests: tests.filter(({ id }) => selectedTests.includes(id)), status: complete ? 'completed' : 'running',
     generate_images: Boolean(options.images), generate_normal_images: false,
-    created_at: '2026-11-22T07:00:00Z', total_count: 45, completed_count: complete ? 45 : 10, failed_count: 0, skipped_count: 2 });
+    created_at: '2026-11-22T07:00:00Z', total_count: 45, completed_count: complete ? 45 : completedCount, failed_count: 0, skipped_count: 2 });
   const paged = (results: unknown[], count = results.length) => ({ count, next: null, previous: null, results });
   const matchesDecision = (value: string, requested: string | null) =>
     requested === 'needs_review' ? value !== 'normal' : !requested || value === requested;
@@ -148,7 +149,8 @@ async function mockBatchApi(page: Page, options: {
       threshold: 0.35, critical_threshold: 0.45, window_count: 39, anomaly_count: 3, settings_snapshot: { model: { algorithm_key: 'lstm_ae', version: 1 }, inputs: [{ signal_name: 'current_a' }] } });
     return respond({}, 404);
   });
-  return { requests, posts, release, finish: () => { complete = true; }, setRoles: (permissions: string[]) => { roles = permissions; } };
+  return { requests, posts, release, finish: () => { complete = true; },
+    advance: (count: number) => { completedCount = count; }, setRoles: (permissions: string[]) => { roles = permissions; } };
 }
 
 test('serial details have measurement actions without standalone anomaly analysis', async ({ page }) => {
@@ -160,6 +162,78 @@ test('serial details have measurement actions without standalone anomaly analysi
   await expect(page.getByRole('button', { name: 'Anomaly detection', exact: true })).toHaveCount(0);
   expect(api.requests.filter((url) => /analysis-runs|section-model-configs/.test(url))).toEqual([]);
   expect(api.posts).toHaveLength(0);
+});
+
+for (const tab of ['Report', 'Sections']) {
+  test(`loads ${tab} when the initial job detail fails`, async ({ page }) => {
+    const api = await mockBatchApi(page, { saved: true });
+    const sections = () => api.requests.filter((url) => url.includes('/job-one/items/'));
+    await page.route('**/analysis-jobs/job-one/', (route) => route.fulfill({
+      status: 503, json: { detail: 'Job progress is temporarily unavailable.' },
+    }));
+    await page.goto('/serial-batches/batch/analysis');
+    const progressError = page.getByText('Job progress is temporarily unavailable.', { exact: true });
+    await expect(progressError).toBeVisible({ timeout: 30_000 });
+    expect(sections()).toHaveLength(0);
+    if (tab === 'Report') {
+      await expect(page.getByRole('region', { name: 'Batch report', exact: true }).getByText('SN-001', { exact: true })).toBeVisible();
+      expect(api.requests.filter((url) => url.includes('/job-one/serials/'))).toHaveLength(1);
+    } else {
+      await page.getByRole('tab', { name: 'Sections', exact: true }).click();
+      const section = page.getByRole('tabpanel').getByRole('row', { name: /SN-001 Current test/ });
+      await expect(section.getByRole('link', { name: 'SN-001', exact: true })).toBeVisible();
+      expect(sections()).toHaveLength(1);
+    }
+    await expect(progressError).toBeVisible();
+  });
+}
+
+test('polls progress without reloading the active report at each progress update', async ({ page }) => {
+  const api = await mockBatchApi(page, { saved: true, running: true });
+  const reports = () => api.requests.filter((url) => url.includes('/job-one/serials/'));
+  await page.goto('/serial-batches/batch/analysis');
+  const report = page.getByRole('region', { name: 'Batch report', exact: true });
+  await expect(report.getByText('SN-001', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('10 / 45', { exact: true })).toBeVisible();
+  await expect.poll(() => reports().length).toBe(1);
+  api.advance(11);
+  await expect(page.getByText('11 / 45', { exact: true })).toBeVisible();
+  api.advance(12);
+  await expect(page.getByText('12 / 45', { exact: true })).toBeVisible();
+  expect(reports()).toHaveLength(1);
+  await report.getByRole('button', { name: 'Refresh report' }).click();
+  await expect.poll(() => reports().length).toBe(2);
+  api.finish();
+  await expect(page.getByText('45 / 45', { exact: true })).toBeVisible();
+  await expect.poll(() => reports().length).toBe(3);
+});
+
+test('fetches sections only while their tab is visible and progress has changed', async ({ page }) => {
+  const api = await mockBatchApi(page, { saved: true, running: true });
+  const details = () => api.requests.filter((url) => url.endsWith('/job-one/'));
+  const sections = () => api.requests.filter((url) => url.includes('/job-one/items/'));
+  const reports = () => api.requests.filter((url) => url.includes('/job-one/serials/'));
+  await page.goto('/serial-batches/batch/analysis');
+  await expect(page.getByRole('region', { name: 'Batch report', exact: true }).getByText('SN-001', { exact: true }))
+    .toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => details().length).toBeGreaterThan(1);
+  expect(sections()).toHaveLength(0);
+
+  await page.getByRole('tab', { name: 'Sections', exact: true }).click();
+  await expect.poll(() => sections().length).toBe(1);
+  const before = details().length;
+  await expect.poll(() => details().length).toBeGreaterThan(before + 1);
+  expect(sections()).toHaveLength(1);
+  api.advance(13);
+  await expect(page.getByText('13 / 45', { exact: true })).toBeVisible();
+  await expect.poll(() => sections().length).toBe(2);
+  expect(reports()).toHaveLength(1);
+  api.finish();
+  await expect(page.getByText('45 / 45', { exact: true })).toBeVisible();
+  await expect.poll(() => sections().length).toBe(3);
+  expect(reports()).toHaveLength(1);
+  await page.getByRole('tab', { name: 'Report', exact: true }).click();
+  await expect.poll(() => reports().length).toBe(2);
 });
 
 test('shows all report rows on one page and can sort by anomalous sections', async ({ page }) => {
@@ -408,6 +482,7 @@ test('sends a selected test and handles another user starting the same batch wit
   const tests = drawer.getByRole('combobox', { name: 'Tests to analyze' });
   await tests.fill('Current test');
   await tests.press('Enter');
+  await tests.press('Escape');
   await drawer.getByRole('button', { name: 'Run batch analysis', exact: true }).click();
   api.release();
   await expect(drawer.getByRole('alert')).toContainText('already has an active analysis');

@@ -3,12 +3,15 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.db.models.deletion import ProtectedError
 from django.test import Client, SimpleTestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
-from devices.models import DeviceRun, DeviceType, TestDefinition, TestRun
+from algorithms.models import AnalysisJob, AnalysisJobDeviceSelection
+from devices.models import DeviceRun, DeviceType, MeasurementBatch, SignalDefinition, SignalTrace, TestDefinition, TestRun
 
 
 class TestRunModelTests(SimpleTestCase):
@@ -110,6 +113,18 @@ class TestRunApiTests(APITestCase):
         response = self.client.patch(detail, {"test": str(other_test.pk)}, format="json")
         self.assertEqual(response.status_code, 400)
 
+        sibling = DeviceRun.objects.create(batch=run.device_run.batch, device_type=self.device, serial_number="SN-003")
+        duplicate = self.client.patch(detail, {"device_serial_number": sibling.serial_number}, format="json")
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertIn("device_serial_number", duplicate.data)
+
+        null_char = self.client.patch(detail, {"device_serial_number": "SN\x00bad"}, format="json")
+        self.assertEqual(null_char.status_code, 400)
+        self.assertIn("device_serial_number", null_char.data)
+
+        run.refresh_from_db()
+        self.assertEqual(run.device_run.serial_number, "SN-002")
+
     def test_runs_can_repeat_and_be_filtered_and_searched(self) -> None:
         first = self.create_run()
         self.create_run()
@@ -142,6 +157,48 @@ class TestRunApiTests(APITestCase):
                 with self.assertRaises(ProtectedError):
                     obj.delete()
 
+    def test_deleting_last_run_of_a_device_referenced_by_analysis_returns_conflict(self) -> None:
+        run = self.create_run()
+        job = AnalysisJob.objects.create(requested_by=self.user)
+        AnalysisJobDeviceSelection.objects.create(job=job, device_run=run.device_run)
+        self.client.raise_request_exception = False
+        response = self.client.delete(reverse("test-run-detail", args=[run.pk]))
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(TestRun.objects.filter(pk=run.pk).exists())
+        self.assertTrue(DeviceRun.objects.filter(pk=run.device_run_id).exists())
+        self.assertTrue(MeasurementBatch.objects.filter(pk=run.device_run.batch_id).exists())
+
+    def test_signal_list_counts_in_postgres_without_selecting_sample_arrays(self) -> None:
+        run = self.create_run()
+        traces = []
+        for name, samples in (("Empty", []), ("Vibration", [1.0] * 10000)):
+            definition = SignalDefinition.objects.create(test=self.definition, name=name)
+            traces.append(SignalTrace.objects.create(test_run=run, signal_definition=definition, samples=samples))
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(reverse("test-run-signals", args=[run.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, [
+            {"id": str(traces[0].pk), "name": "Empty", "sample_count": 0},
+            {"id": str(traces[1].pk), "name": "Vibration", "sample_count": 10000},
+        ])
+        signal_queries = [query["sql"] for query in queries if 'FROM "signal_traces"' in query["sql"]]
+        self.assertEqual(len(signal_queries), 1)
+        self.assertIn("ARRAY_LENGTH(", signal_queries[0].upper())
+        self.assertNotRegex(signal_queries[0], r'(?:SELECT\s+|,\s+)"signal_traces"\."samples"(?:\s*,|\s+FROM)')
+
+    def test_signal_detail_returns_not_found_for_malformed_unknown_and_foreign_ids(self) -> None:
+        run = self.create_run()
+        other_run = self.create_run()
+        definition = SignalDefinition.objects.create(test=self.definition, name="Vibration")
+        trace = SignalTrace.objects.create(test_run=other_run, signal_definition=definition, samples=[1.0, 2.0])
+        self.client.raise_request_exception = False
+        for signal_id in ("not-a-uuid", uuid4(), trace.pk):
+            with self.subTest(signal_id=signal_id):
+                self.assertEqual(self.client.get(reverse("test-run-signal-samples", args=[run.pk, signal_id])).status_code, 404)
+        success = self.client.get(reverse("test-run-signal-samples", args=[other_run.pk, trace.pk]))
+        self.assertEqual(success.status_code, 200)
+        self.assertEqual(success.data["samples"], [1.0, 2.0])
+
     def test_read_permission_does_not_grant_write_access(self) -> None:
         self.client.force_authenticate(self.reader)
         self.assertEqual(self.client.get(self.url).status_code, 200)
@@ -169,3 +226,39 @@ class TestRunApiTests(APITestCase):
         self.assertEqual(run.device_run.serial_number, "SN-ADMIN")
         change = admin_client.get(reverse("admin:devices_testrun_change", args=[run.pk]))
         self.assertContains(change, "SN-ADMIN")
+
+    def test_signal_and_create_endpoints_enforce_signal_and_batch_permissions(self) -> None:
+        run = self.create_run()
+        signal = SignalDefinition.objects.create(test=self.definition, name="Vibration")
+        trace = SignalTrace.objects.create(test_run=run, signal_definition=signal, samples=[1.0, 2.0])
+        limited = get_user_model().objects.create_user(username="run-limited")
+        limited.user_permissions.add(Permission.objects.get(content_type__app_label="devices", codename="view_testrun"))
+
+        def authenticate():
+            self.client.force_authenticate(get_user_model().objects.get(pk=limited.pk))
+
+        authenticate()
+        signals_url = reverse("test-run-signals", args=[run.pk])
+        samples_url = reverse("test-run-signal-samples", args=[run.pk, trace.pk])
+        self.assertEqual(self.client.get(signals_url).status_code, 403)
+        self.assertEqual(self.client.get(samples_url).status_code, 403)
+
+        limited.user_permissions.add(Permission.objects.get(content_type__app_label="devices", codename="view_signaltrace"))
+        authenticate()
+        self.assertEqual(self.client.get(signals_url).status_code, 403)
+        self.assertEqual(self.client.get(samples_url).status_code, 403)
+
+        limited.user_permissions.add(Permission.objects.get(content_type__app_label="devices", codename="view_signaldefinition"))
+        authenticate()
+        self.assertEqual(self.client.get(signals_url).status_code, 200)
+        self.assertEqual(self.client.get(samples_url).status_code, 200)
+
+        limited.user_permissions.add(Permission.objects.get(content_type__app_label="devices", codename="add_testrun"))
+        authenticate()
+        self.assertEqual(self.client.post(self.url, self.data, format="json").status_code, 403)
+
+        limited.user_permissions.add(
+            *Permission.objects.filter(content_type__app_label="devices", codename__in=["add_measurementbatch", "add_devicerun"])
+        )
+        authenticate()
+        self.assertEqual(self.client.post(self.url, self.data, format="json").status_code, 201)
