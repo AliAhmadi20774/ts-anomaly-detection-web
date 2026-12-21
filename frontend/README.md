@@ -1,37 +1,32 @@
 # Anomaly Detection UI
 
-React and TypeScript application using Umi Max, Ant Design and ECharts.
-The UI talks to Django through `/backend/api/`; authentication uses Django sessions.
+React 19 and TypeScript application built with Umi Max 4, Ant Design 6 / ProComponents, ECharts 6, and ExcelJS. Communicates with Django via same-origin `/backend/api/` using session cookies and CSRF headers.
 
-## Development
+## Quick Start
 
-From the project root, run `docker compose up -d` and open http://localhost:3000.
-For local Node development, run `npm ci` and `npm start` in this directory.
-Configure the API target in `config/proxy.ts`.
-
-## Layout
-
-- `config/routes.ts`: active pages and access controls.
-- `src/pages/`: definitions, batches, serials, analysis, users and connection status.
-- `src/components/SignalChart/`: shared chart, mouse controls, measurements, drawing and screenshots.
-- `src/services/`: typed API clients; `client.ts` handles sessions, CSRF and errors.
-- `src/hooks/useTestData.ts`: cached test and signal loading.
-- `src/utils/`: dates and measurement report/Excel/PDF exports.
-- `src/locales/`: UI translations.
-- `e2e/`: browser checks for application workflows.
+- **With Docker Compose (recommended):** run `docker compose up -d` from the repository root and open <http://localhost:3000>.
+- **Standalone Node dev server (Node.js >= 22):**
+  ```sh
+  npm ci
+  npm start
+  ```
+  Override API proxy destination via `BACKEND_URL` in [`config/proxy.ts`](config/proxy.ts).
 
 ## Checks
 
 ```sh
-npm run tsc
-npm test
-npm run e2e
-npm run build
+npm run lint    # Biome lint + TypeScript type check
+npm run tsc     # TypeScript check only
+npm test        # Vitest browser unit tests
+npm run e2e     # Playwright end-to-end suite
+npm run doctor  # react-doctor static checks
+npm run build   # Production bundle
 ```
 
-Browser tests require Playwright browsers or a Chrome installation selected with
-`E2E_BROWSER_CHANNEL=chrome`. Unit tests also use a browser through Vitest.
+## Documentation
 
-The application started from Ant Design Pro. Unused example pages, mock APIs and
-template tools have been removed. The upstream MIT license and attribution are
-retained in `LICENSE`.
+- **[Frontend Architecture](../docs/development/frontend.md)** — Directory layout, routes, permission guards, `SignalChart` interactions, Excel/PDF exports, and timestamp formatting.
+- **[Testing & Verification](../docs/development/testing.md)** — Vitest & Playwright prerequisites (`E2E_BASE_URL`, `E2E_BROWSER_CHANNEL`).
+- **[Configuration & Environment](../docs/reference/configuration.md)** — Proxy timeouts, Nginx release configuration, and environment variables.
+
+The application originated from Ant Design Pro; upstream MIT license and attribution are retained in [`LICENSE`](LICENSE).
